@@ -4,9 +4,10 @@ import QuartzCore
 @MainActor
 final class DropletRenderer {
     enum Phase {
-        case hidden, listening, speaking, processing, success, cancelled
+        case hidden, starting, listening, speaking, processing, success, cancelled
 
         var recording: Bool { self == .listening || self == .speaking }
+        var active: Bool { self == .starting || recording || self == .processing }
     }
 
     private let layers = DropletLayers()
@@ -18,28 +19,31 @@ final class DropletRenderer {
     private var processingStart: CFTimeInterval = 0
     private var reaction = SpeechReaction(.silence)
 
-    func activate(in environment: DropletEnvironment, seed: Double = .random(in: 0..<1000)) {
+    func activate(in environment: DropletEnvironment, seed: Double = .random(in: 0..<1000),
+                  preparing: Bool = false) {
         transaction {
             let restarting = phase != .hidden
             layers.removeAnimations()
             self.environment = environment
             self.seed = seed
             start = CACurrentMediaTime()
-            phase = .listening
+            phase = preparing ? .starting : .listening
             reaction = SpeechReaction(.silence)
             root.isHidden = false
             root.opacity = 0
             root.transform = CATransform3DMakeScale(0.25, 0.25, 1)
-            layers.body.transform = CATransform3DIdentity
+            layers.body.transform = preparing && !environment.reduceMotion
+                ? CATransform3DMakeScale(0.55, 0.55, 1) : CATransform3DIdentity
             layers.wave.position.y = DropletGeometry.bounds.midY
             layers.corona.transform = CATransform3DMakeScale(reaction.flareScale, reaction.flareScale, 1)
             layers.halo.opacity = reaction.shine
             layers.core.opacity = environment.reduceMotion ? 0.68 : 1
             layers.heart.opacity = 0
             layers.apply(environment)
+            if preparing { layers.clock.stop() } else { layers.clock.start(in: environment, seed: seed) }
             scheduleColors(blend: restarting)
             scheduleMotion()
-            animate(root, "opacity", to: 1.0, duration: 0.15, fromPresentation: restarting)
+            animate(root, "opacity", to: preparing ? 0.58 : 1.0, duration: 0.15, fromPresentation: restarting)
             if environment.reduceMotion {
                 root.transform = CATransform3DIdentity
             } else {
@@ -48,10 +52,24 @@ final class DropletRenderer {
         }
     }
 
+    func ready() {
+        guard phase == .starting else { return }
+        transaction {
+            phase = .listening
+            animate(root, "opacity", to: 1.0, duration: 0.12)
+            if environment.reduceMotion {
+                layers.body.transform = CATransform3DIdentity
+            } else {
+                animate(layers.body, "transform", to: NSValue(caTransform3D: CATransform3DIdentity), spring: true)
+            }
+            layers.clock.start(in: environment, seed: seed)
+        }
+    }
+
     func setScale(_ scale: CGFloat) { layers.setScale(scale) }
 
     func refresh(_ next: DropletEnvironment) {
-        guard phase.recording || phase == .processing else { return }
+        guard phase.active else { return }
         transaction {
             let motionChanged = environment.reduceMotion != next.reduceMotion
             let loopsChanged = motionChanged || environment.lowPower != next.lowPower
@@ -61,7 +79,8 @@ final class DropletRenderer {
             layers.apply(next)
             scheduleColors(blend: true)
             if loopsChanged { scheduleMotion() }
-            if motionChanged { respond() }
+            if phase.recording && loopsChanged { layers.clock.refresh(next) }
+            if motionChanged && phase != .starting { respond() }
         }
     }
 
@@ -86,6 +105,7 @@ final class DropletRenderer {
         transaction {
             phase = .processing
             processingStart = CACurrentMediaTime()
+            layers.clock.stop()
             reaction = SpeechReaction(.silence)
             scheduleMotion()
             respond()
@@ -95,9 +115,10 @@ final class DropletRenderer {
     @discardableResult
     func finish(success: Bool) -> Duration {
         let duration = success ? 0.62 : 0.19
-        guard phase.recording || phase == .processing else { return .zero }
+        guard phase.active else { return .zero }
         transaction {
             phase = success ? .success : .cancelled
+            layers.clock.stop()
             if success {
                 let glow = layers.heart.presentation()?.opacity ?? layers.heart.opacity
                 let stage = root.presentation() ?? root
@@ -128,7 +149,7 @@ final class DropletRenderer {
     }
 
     private func respond(attack: Bool = false) {
-        let duration = attack ? 0.095 : 0.22
+        let duration = attack ? 0.08 : 0.15
         if environment.reduceMotion {
             layers.body.transform = CATransform3DIdentity
             layers.wave.position.y = DropletGeometry.center.y
@@ -166,7 +187,7 @@ final class DropletRenderer {
         } else {
             animation = CABasicAnimation(keyPath: key)
             animation.duration = duration
-            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         }
         animation.fromValue = from
         animation.toValue = value
@@ -247,14 +268,13 @@ final class DropletRenderer {
     private func scheduleBreathing(moving: Bool) {
         let period = 2.38 + 0.38 * sin(seed * 1.3)
         let origin = start - seed - 1
-        let pulse = [0.0, 0.09, 0.38, 0.8, 1, 0.91, 0.69, 0.45, 0.25, 0.08, 0]
-        loop(layers.core, "transform.scale", pulse.map { 0.54 + 0.88 * $0 }, period,
+        loop(layers.core, "transform.scale", [0.54, 1.42, 0.54], period,
              enabled: moving, origin: origin)
         for layer in [layers.liquid, layers.rim] {
-            loop(layer, "transform.scale", pulse.map { 0.93 + 0.15 * $0 }, period,
+            loop(layer, "transform.scale", [0.93, 1.08, 0.93], period,
                  enabled: moving, origin: origin + 0.16)
         }
-        loop(layers.halo, "transform.scale", pulse.map { 0.73 + 0.27 * $0 }, period,
+        loop(layers.halo, "transform.scale", [0.73, 1.0, 0.73], period,
              enabled: moving && !layers.halo.isHidden, origin: origin + 0.31)
         let orbit = (0...20).map { i in
             let t = Double(i) * .pi / 10
@@ -278,6 +298,16 @@ final class DropletRenderer {
         animation.values = values
         animation.duration = duration
         animation.preferredFrameRateRange = environment.frameRate(adaptive: adaptive)
+        // Ease at the turning points, never at every sample of a flowing path.
+        let ease = CAMediaTimingFunction(name: .easeInEaseOut)
+        if key == "transform.scale", repeatFrom != nil {
+            animation.keyTimes = [0, 0.42, 1]
+            animation.timingFunctions = [ease, ease]
+        } else if key == "startPoint" || key == "endPoint" || key == "fillColor" {
+            animation.timingFunctions = Array(repeating: ease, count: values.count - 1)
+        } else if key == "opacity" || key == "locations" || key == "transform.scale" {
+            animation.timingFunction = ease
+        }
         if let repeatFrom {
             animation.beginTime = repeatFrom
             animation.repeatCount = .infinity

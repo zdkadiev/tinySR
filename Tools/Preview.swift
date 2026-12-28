@@ -16,7 +16,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                   backing: .buffered, defer: true)
     private lazy var palette = NSSegmentedControl(labels: names, trackingMode: .selectOne, target: self,
                                                   action: #selector(changeEnvironment))
-    private lazy var stages = NSSegmentedControl(labels: ["Listen", "Speak", "Process", "Success", "Cancel"],
+    private lazy var stages = NSSegmentedControl(labels: ["Listen", "Speak", "Process", "Success"],
                                                 trackingMode: .selectOne, target: self, action: #selector(selectStage))
     private let dark = NSButton()
     private let power = NSButton()
@@ -24,7 +24,6 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let sound = NSButton()
     private let play = NSButton()
     private var playback: Task<Void, Never>?
-    private var started = CACurrentMediaTime()
 
     static func main() {
         let app = NSApplication.shared
@@ -69,9 +68,6 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.setFrameOrigin(NSPoint(x: (frame.midX - window.frame.width / 2).rounded(), y: frame.minY + 126))
         }
         if !once { window.orderFrontRegardless() }
-        indicator.onCancel = { [weak self] in
-            if self?.once == true { NSApp.terminate(nil) } else { self?.manual(.cancel) }
-        }
         motion.state = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .on : .off
         palette.selectedSegment = 0
         play.state = .on
@@ -93,26 +89,34 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
         playback?.cancel()
         playback = Task {
             do {
-                var index = palette.selectedSegment
+                let first = palette.selectedSegment
                 repeat {
-                    palette.selectedSegment = index
-                    dark.state = index >= 3 ? .on : .off
-                    power.state = index == 2 ? .on : .off
-                    changeEnvironment()
-                    print("Previewing \(names[index]) · \(dark.state == .on ? "dark" : "light") · \(power.state == .on ? "low power" : "normal")")
-                    begin()
-                    try await speak(for: 1.2, silent: true)
-                    try await speak(for: 3.7)
-                    if index == 2 {
-                        show(.cancel)
-                    } else {
-                        show(.process)
-                        try await Task.sleep(for: .seconds(1.4))
-                        show(.success)
+                    // One uninterrupted orbit. Scene changes never restart the clock.
+                    for offset in names.indices {
+                        let index = (first + offset) % names.count
+                        palette.selectedSegment = index
+                        dark.state = index >= 3 ? .on : .off
+                        power.state = index == 2 ? .on : .off
+                        changeEnvironment()
+                        print("Previewing \(names[index]) · \(dark.state == .on ? "dark" : "light") · \(power.state == .on ? "low power" : "normal")")
+                        if offset == 0 {
+                            indicator.recording(preparing: true)
+                            try await Task.sleep(for: .milliseconds(300))
+                            indicator.ready()
+                        }
+                        show(.listen)
+                        try await speak(for: 2.5, silent: true)
+                        try await speak(for: 9.5)
                     }
+                    show(.process)
+                    try await Task.sleep(for: .seconds(1.4))
+                    show(.success)
                     try await Task.sleep(for: .seconds(1.05))
-                    index = (index + 1) % names.count
-                } while !once || index != 0
+                    begin()
+                    try await Task.sleep(for: .seconds(1.5))
+                    show(.cancel)
+                    try await Task.sleep(for: .seconds(0.7))
+                } while !once
                 NSApp.terminate(nil)
             } catch { /* A manual selection replaced playback. */ }
         }
@@ -133,15 +137,14 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func begin() {
-        started = CACurrentMediaTime()
         indicator.recording()
         show(.listen)
     }
 
     private func show(_ stage: Stage) {
-        stages.selectedSegment = stage.rawValue
+        stages.selectedSegment = stage == .cancel ? -1 : stage.rawValue
         switch stage {
-        case .listen: indicator.update(.silence, seconds: Int(CACurrentMediaTime() - started))
+        case .listen: indicator.update(.silence)
         case .speak: break
         case .process: indicator.processing()
         case .success:
@@ -158,7 +161,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try Task.checkCancellation()
             let now = CACurrentMediaTime()
             let levels = silent ? SpeechLevels.silence : SimulatedSpeech.sample(at: now - origin)
-            indicator.update(levels, seconds: Int(now - started))
+            indicator.update(levels)
             try await Task.sleep(for: .milliseconds(50))
         }
     }

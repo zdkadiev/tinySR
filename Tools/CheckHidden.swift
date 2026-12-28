@@ -11,7 +11,7 @@ private enum CheckHidden {
         NSApplication.shared.setActivationPolicy(.accessory)
         let indicator = Indicator()
         indicator.recording()
-        indicator.update(SpeechLevels(rms: 0.21, low: 0.2, mid: 0.1, high: 0.05), seconds: 1)
+        indicator.update(SpeechLevels(rms: 0.21, low: 0.2, mid: 0.1, high: 0.05))
         CATransaction.flush()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.36))
         indicator.processing()

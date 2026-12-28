@@ -1,3 +1,4 @@
+import os
 import AppKit
 import AVFoundation
 import Testing
@@ -86,4 +87,56 @@ private final class FixtureMicrophone: RecordingInput {
     job.cancel()
     #expect(await job.value == .unavailable)
     #expect(board.string(forType: .string) == "original")
+}
+
+@MainActor @Test func toggleWaitsForHardwareAndStopsOnlyOnTheSecondPress() async throws {
+    _ = NSApplication.shared
+    let suite = "KeyMic.Capture.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let opens = OSAllocatedUnfairLock(initialState: 0)
+    let stops = OSAllocatedUnfairLock(initialState: 0)
+    let permit = DispatchSemaphore(value: 0)
+    let capture = AudioCapture {
+        let first = opens.withLock { count in
+            count += 1
+            return count == 1
+        }
+        if first { _ = permit.wait(timeout: .now() + 2) }
+        return try FixtureMicrophone { stops.withLock { $0 += 1 } }
+    }
+    let indicator = Indicator()
+    let shortcut = GlobalShortcut()
+    let app = AppController(settings: Preferences(store: defaults), indicator: indicator,
+                            capture: capture, shortcut: shortcut, microphoneAccess: { .authorized })
+    defer {
+        permit.signal()
+        app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+    }
+    func press() {
+        shortcut.onEvent?(true)
+        shortcut.onEvent?(false)
+    }
+    func eventually(_ condition: () -> Bool) async throws -> Bool {
+        for _ in 0..<100 {
+            if condition() { return true }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return condition()
+    }
+
+    press()
+    try #require(try await eventually { opens.withLock { $0 } == 1 })
+    #expect(indicator.phase == .starting)
+    press()
+    #expect(indicator.phase == .hidden && indicator.panel.isVisible) // Too early notice.
+    press()
+    #expect(indicator.phase == .starting)
+    permit.signal()
+    try #require(try await eventually { indicator.phase.recording })
+    #expect(stops.withLock { $0 } == 1)
+    press()
+    #expect(indicator.phase == .processing)
+    #expect(try await eventually { stops.withLock { $0 } == 2 })
+    #expect(try await eventually { indicator.phase == .hidden })
 }

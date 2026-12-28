@@ -6,76 +6,22 @@ private final class FloatingPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-private final class CancelButton: NSButton {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
 @MainActor
 private final class DropletView: NSView {
-    static let size = NSSize(width: 218, height: 108)
+    static let size = NSSize(width: 218, height: 114)
     let renderer = DropletRenderer()
-    let elapsed = NSTextField(labelWithString: "0:00")
-    let cancel = CancelButton()
-    private let controls = NSView()
-    private let badges = CAShapeLayer()
     var onEnvironmentChange: (() -> Void)?
 
     init() {
         super.init(frame: NSRect(origin: .zero, size: Self.size))
         wantsLayer = true
-        controls.frame = bounds.insetBy(dx: 4, dy: (bounds.height - 34) / 2)
-        controls.wantsLayer = true
-        let path = CGMutablePath()
-        path.addRoundedRect(in: CGRect(x: 0, y: 3, width: 50, height: 28), cornerWidth: 14, cornerHeight: 14)
-        path.addEllipse(in: CGRect(x: 178, y: 3, width: 28, height: 28))
-        badges.frame = controls.bounds
-        badges.path = path
-        badges.lineWidth = 0.5
-        controls.layer?.addSublayer(badges)
-        controls.isHidden = true
-        addSubview(controls)
-
-        elapsed.frame = NSRect(x: 3, y: 8, width: 44, height: 18)
-        elapsed.alignment = .center
-        elapsed.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        controls.addSubview(elapsed)
-        cancel.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Cancel recording")
-        cancel.setAccessibilityLabel("Cancel recording")
-        cancel.isBordered = false
-        cancel.refusesFirstResponder = true
-        cancel.toolTip = "Discard recording"
-        cancel.frame = NSRect(x: 178, y: 3, width: 28, height: 28)
-        controls.addSubview(cancel)
-
         renderer.root.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        controls.layer?.zPosition = 1
         layer?.addSublayer(renderer.root)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
-                                       owner: self, userInfo: nil))
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func apply(_ environment: DropletEnvironment) {
-        let background: NSColor = environment.dark ? .black : .white
-        let text: NSColor = environment.dark ? .white : .black
-        let solid = environment.increaseContrast || environment.reduceTransparency
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        badges.fillColor = background.withAlphaComponent(solid ? 1 : 0.9).cgColor
-        badges.strokeColor = text.withAlphaComponent(environment.increaseContrast ? 1 : 0.18).cgColor
-        CATransaction.commit()
-        elapsed.textColor = text
-        cancel.contentTintColor = text
-    }
-
-    func setHovered(_ hovered: Bool) {
-        controls.isHidden = !hovered || !renderer.phase.recording
-    }
-
-    override func mouseEntered(with event: NSEvent) { setHovered(true) }
-    override func mouseExited(with event: NSEvent) { setHovered(false) }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         onEnvironmentChange?()
@@ -83,8 +29,7 @@ private final class DropletView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        badges.contentsScale = window?.backingScaleFactor ?? 1
-        renderer.setScale(window?.backingScaleFactor ?? 1)
+        if renderer.phase != .hidden { renderer.setScale(window?.backingScaleFactor ?? 1) }
     }
 }
 
@@ -99,8 +44,6 @@ final class Indicator {
     private let glyph = NSImageView()
     private var pending: Task<Void, Never>?
     private var completionSound: NSSound?
-    private var seconds = 0
-    var onCancel: (() -> Void)?
     var environmentOverride: DropletEnvironment? { didSet { refresh() } }
 
     init() {
@@ -117,8 +60,7 @@ final class Indicator {
         panel.animationBehavior = .none
         panel.isReleasedWhenClosed = false
         panel.contentView = surface
-        surface.cancel.target = self
-        surface.cancel.action = #selector(cancelTapped)
+        panel.ignoresMouseEvents = true
         surface.onEnvironmentChange = { [weak self] in self?.refresh() }
 
         notice.wantsLayer = true
@@ -140,43 +82,37 @@ final class Indicator {
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
 
-    func recording() {
+    func recording(preparing: Bool = false) {
         pending?.cancel()
         completionSound?.stop()
-        seconds = 0
-        surface.elapsed.stringValue = "0:00"
-        panel.ignoresMouseEvents = false
-        panel.setAccessibilityLabel("Recording")
+        panel.setAccessibilityLabel(preparing ? "Starting microphone" : "Recording")
         position(surface, size: DropletView.size)
         let environment = currentEnvironment()
-        surface.apply(environment)
         renderer.setScale(panel.backingScaleFactor)
-        renderer.activate(in: environment)
+        renderer.activate(in: environment, preparing: preparing)
         panel.orderFrontRegardless()
-        surface.setHovered(surface.bounds.contains(panel.mouseLocationOutsideOfEventStream))
         // Refill the 24-second color sequence well before it runs out.
         pending = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(18)) } catch { return }
-                guard let self else { return }
+                guard !Task.isCancelled, let self else { return }
                 self.refresh()
             }
         }
     }
 
-    func update(_ levels: SpeechLevels, seconds: Int) {
-        guard phase.recording else { return }
+    func ready() {
+        guard phase == .starting else { return }
+        panel.setAccessibilityLabel("Recording")
+        renderer.ready()
+    }
+
+    func update(_ levels: SpeechLevels) {
         renderer.update(levels)
-        if self.seconds != seconds {
-            self.seconds = seconds
-            surface.elapsed.stringValue = String(format: "%d:%02d", seconds / 60, seconds % 60)
-        }
     }
 
     func processing() {
         guard phase.recording else { return }
-        panel.ignoresMouseEvents = true
-        surface.setHovered(false)
         panel.setAccessibilityLabel("Transcribing")
         renderer.process()
     }
@@ -194,15 +130,12 @@ final class Indicator {
     }
 
     func cancel() {
-        guard phase.recording || phase == .processing else { return }
-        panel.ignoresMouseEvents = true
-        surface.setHovered(false)
+        guard phase.active else { return }
         dismiss(after: renderer.finish(success: false))
     }
 
     func show(_ text: String, symbol: String, color: NSColor = .systemMint, duration: Duration = .seconds(2)) {
         hide()
-        panel.ignoresMouseEvents = true
         panel.setAccessibilityLabel(text)
         label.stringValue = text
         glyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -218,7 +151,6 @@ final class Indicator {
         pending?.cancel()
         pending = nil
         renderer.stop()
-        surface.setHovered(false)
         completionSound?.stop()
         panel.orderOut(nil)
     }
@@ -227,6 +159,7 @@ final class Indicator {
         pending?.cancel()
         pending = Task { [weak self] in
             do { try await Task.sleep(for: duration) } catch { return }
+            guard !Task.isCancelled else { return }
             if copied {
                 self?.show("Copied · Press ⌘V to paste", symbol: "doc.on.doc")
             } else {
@@ -242,9 +175,8 @@ final class Indicator {
     }
 
     @objc private func refresh() {
-        guard phase.recording || phase == .processing else { return }
+        guard phase.active else { return }
         let environment = currentEnvironment()
-        surface.apply(environment)
         renderer.refresh(environment)
     }
 
@@ -254,9 +186,5 @@ final class Indicator {
         let origin = NSPoint(x: (frame.midX - size.width / 2).rounded(), y: frame.minY + 57 - size.height / 2)
         panel.setFrame(NSRect(origin: origin, size: size), display: false)
         if panel.contentView !== view { panel.contentView = view }
-    }
-
-    @objc private func cancelTapped() {
-        if phase.recording { onCancel?() }
     }
 }

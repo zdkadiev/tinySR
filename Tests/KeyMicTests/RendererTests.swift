@@ -70,7 +70,7 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
 
 // These tests order real floating panels in the same AppKit session.
 @MainActor @Suite(.serialized) struct IndicatorTests {
-    @Test func panelNeverTakesFocusAndOnlyRevealsControlsWhileRecording() throws {
+    @Test func panelIsClickThroughAndShowsOnlyThePlanetClockDuringCapture() throws {
         _ = NSApplication.shared
         let indicator = Indicator()
         defer { indicator.hide() }
@@ -85,35 +85,47 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
         #expect(!panel.isKeyWindow && NSApp.keyWindow === previousKey)
         let view = try #require(panel.contentView)
         #expect(view === prepared)
-        let controls = view.subviews.flatMap(\.subviews)
-        let cancel = try #require(controls.compactMap { $0 as? NSButton }.first)
-        let elapsed = try #require(controls.compactMap { $0 as? NSTextField }.first)
-        let event = try #require(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [],
-            timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 1, trackingNumber: 1, userData: nil))
-        view.mouseExited(with: event)
-        #expect(cancel.isHiddenOrHasHiddenAncestor && elapsed.isHiddenOrHasHiddenAncestor)
-        indicator.update(speaking, seconds: 67)
-        view.mouseEntered(with: event)
-        #expect(!cancel.isHiddenOrHasHiddenAncestor && elapsed.stringValue == "1:07")
-        // The badges must leave the luminous center unobstructed.
-        let overlay = try #require(elapsed.superview?.layer)
-        let pixel = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        pixel.translateBy(x: -overlay.bounds.midX, y: -overlay.bounds.midY)
-        overlay.render(in: pixel)
-        #expect(pixel.data?.assumingMemoryBound(to: UInt8.self)[3] == 0)
-        var cancellations = 0
-        indicator.onCancel = { cancellations += 1 }
-        #expect(cancel.sendAction(cancel.action, to: cancel.target))
-        #expect(cancellations == 1)
+        #expect(panel.ignoresMouseEvents)
+        #expect(view.subviews.isEmpty)
+        let layer = try #require(view.layer)
+        func orbits() -> [CAKeyframeAnimation] {
+            animations(layer).compactMap { $0 as? CAKeyframeAnimation }
+                .filter { $0.keyPath == "position" && $0.duration == 60 }
+        }
+        let clock = try #require(orbits().first)
+        let positions = try #require(clock.values as? [NSValue])
+        let times = try #require(clock.keyTimes)
+        let ticks = zip(positions, times).filter { abs($1.doubleValue * 60 - ($1.doubleValue * 60).rounded()) < 0.0001 }
+        try #require(ticks.count == 61)
+        #expect(ticks[0].0.pointValue == ticks[60].0.pointValue)
+        #expect(ticks[0].0.pointValue.y > 85)
+        #expect(ticks[15].0.pointValue.x > 90)
+        #expect(ticks[30].0.pointValue.y < 11)
+        #expect(ticks[45].0.pointValue.x < 6)
+        indicator.update(speaking)
+        #expect(orbits().first?.beginTime == clock.beginTime)
         indicator.processing()
-        view.mouseEntered(with: event)
-        #expect(cancel.isHiddenOrHasHiddenAncestor && panel.ignoresMouseEvents)
-        #expect(cancel.sendAction(cancel.action, to: cancel.target))
-        #expect(cancellations == 1)
+        #expect(orbits().isEmpty)
+        #expect(panel.ignoresMouseEvents)
         indicator.hide()
         #expect(!panel.isVisible)
         #expect(animations(try #require(view.layer)).isEmpty)
+    }
+
+    @Test func expiredNoticeCannotHideANewerRecording() async throws {
+        _ = NSApplication.shared
+        let indicator = Indicator()
+        defer { indicator.hide() }
+        indicator.show("Test notice", symbol: "checkmark", duration: .milliseconds(30))
+        try await Task.sleep(for: .milliseconds(10))
+        // Let sleep finish while the main actor is occupied. Replace the
+        // notice before its queued continuation is allowed to run.
+        func blockMainActor() { Thread.sleep(forTimeInterval: 0.09) }
+        blockMainActor()
+        indicator.recording()
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(indicator.phase == .listening)
+        #expect(indicator.panel.isVisible)
     }
 
     @Test func reactivationSupersedesDismissalAndLateNotices() async throws {
@@ -242,4 +254,136 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
     let changes = visibleChildAnimations(droplet.root)
     #expect(changes.contains { $0.keyPath == "opacity" })
     #expect(!changes.contains { $0.keyPath?.hasPrefix("transform") == true || $0.keyPath == "position.y" })
+}
+
+@MainActor @Test func orbitShowsOceanLandAndWhiteCloudsAtRetinaScale() throws {
+    let clock = OrbitClock()
+    clock.setScale(2)
+    clock.start(in: DropletEnvironment(reduceMotion: true))
+    let width = Int(clock.planet.bounds.width * 2)
+    let height = Int(clock.planet.bounds.height * 2)
+    let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+        bytesPerRow: 4 * width, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.scaleBy(x: 2, y: 2)
+    clock.planet.render(in: context)
+    let rgba = try #require(context.data?.assumingMemoryBound(to: UInt8.self))
+    var blue = 0, green = 0, white = 0
+    for i in stride(from: 0, to: width * height * 4, by: 4) where rgba[i + 3] > 170 {
+        let r = Int(rgba[i]), g = Int(rgba[i + 1]), b = Int(rgba[i + 2])
+        if b > g + 40 && b > r + 40 { blue += 1 }
+        if g > b + 35 && g > r + 15 { green += 1 }
+        if min(r, g, b) > 200 { white += 1 }
+    }
+    #expect(blue > 70)
+    #expect(green > 40)
+    #expect(white > 8)
+}
+
+@MainActor @Test func lateReadyCannotRestartADiscardedCapture() {
+    let droplet = DropletRenderer()
+    droplet.activate(in: DropletEnvironment(), preparing: true)
+    #expect(droplet.phase == .starting)
+    #expect(!animations(droplet.root).contains { $0.duration == 60 })
+    droplet.update(speaking)
+    #expect(droplet.phase == .starting)
+    droplet.finish(success: false)
+    droplet.ready()
+    #expect(droplet.phase == .cancelled)
+    droplet.activate(in: DropletEnvironment(), preparing: true)
+    droplet.ready()
+    #expect(droplet.phase == .listening)
+    #expect(animations(droplet.root).contains { $0.duration == 60 })
+    droplet.stop()
+}
+
+@MainActor @Test func eachEarthTickAcceleratesAndDeceleratesAtRest() throws {
+    let clock = OrbitClock()
+    clock.start(in: DropletEnvironment())
+    defer { clock.stop() }
+    let track = try #require(clock.planet.animation(forKey: "position") as? CAKeyframeAnimation)
+    let curves = try #require(track.timingFunctions)
+    let times = try #require(track.keyTimes)
+    try #require(curves.count == 120 && times.count == 121)
+    for second in 0..<60 {
+        let moving = second * 2 + 1
+        let tickDuration = (times[moving + 1].doubleValue - times[moving].doubleValue) * track.duration
+        #expect(tickDuration > 0.4 && tickDuration < 1)
+        var first: [Float] = [0, 0], last: [Float] = [0, 0]
+        curves[moving].getControlPoint(at: 1, values: &first)
+        curves[moving].getControlPoint(at: 2, values: &last)
+        #expect(first[0] > 0 && first[1] == 0)
+        #expect(last[0] < 1 && last[1] == 1)
+    }
+}
+
+@MainActor @Test func seededOrbitsVaryInShapeAndInclinationButPreserveClockTime() throws {
+    let droplet = DropletRenderer()
+    defer { droplet.stop() }
+    func ticks(seed: Double) throws -> [CGPoint] {
+        droplet.activate(in: DropletEnvironment(), seed: seed)
+        let track = try #require(animations(droplet.root).compactMap { $0 as? CAKeyframeAnimation }
+            .first { $0.duration == 60 && $0.keyPath == "position" })
+        let points = try #require(track.values as? [NSValue])
+        return stride(from: 0, to: points.count, by: 2).map { points[$0].pointValue }
+    }
+    let first = try ticks(seed: 2)
+    let second = try ticks(seed: 5)
+    #expect(first != second)
+    #expect(first == (try ticks(seed: 2)))
+    #expect(abs(first[7].x - first[23].x) > 0.1)
+    for orbit in [first, second] {
+        try #require(orbit.count == 61)
+        #expect(orbit.first == orbit.last)
+        for (tick, point) in orbit.enumerated() {
+            let x = point.x - DropletGeometry.center.x
+            let y = point.y - DropletGeometry.center.y
+            let angle = Double(tick) * .pi / 30
+            #expect(abs(atan2(sin(atan2(x, y) - angle), cos(atan2(x, y) - angle))) < 0.0001)
+            #expect(hypot(x, y) > 37 && abs(y) < 46)
+        }
+    }
+}
+
+@MainActor @Test func earthTurnsThroughOceanAndLandWithBackHemisphereHidden() throws {
+    let clock = OrbitClock()
+    clock.start(in: DropletEnvironment())
+    defer { clock.stop() }
+    let spins = animations(clock.planet).compactMap { $0 as? CAKeyframeAnimation }.filter { $0.keyPath == "path" }
+    try #require(spins.count >= 2)
+    let land = try #require(spins.first?.values as? [CGPath])
+    let center = CGPoint(x: 7.25, y: 7.25)
+    #expect(land[0].contains(center)) // Amazon basin at the central meridian.
+    #expect(!land[(land.count - 1) / 4].contains(center)) // Central Pacific.
+    #expect(land[(land.count - 1) * 5 / 6].contains(center) == false) // Gulf of Guinea.
+    func commands(_ frame: CGPath) -> [CGPathElementType] {
+        var result = [CGPathElementType]()
+        frame.applyWithBlock { result.append($0.pointee.type) }
+        return result
+    }
+    for spin in spins {
+        let frames = try #require(spin.values as? [CGPath])
+        let first = try #require(frames.first), last = try #require(frames.last)
+        #expect(frames.allSatisfy { commands($0) == commands(first) })
+        for y in 1...14 {
+            for x in 1...14 {
+                let p = CGPoint(x: x, y: y)
+                #expect(first.contains(p) == last.contains(p))
+            }
+        }
+    }
+}
+
+@MainActor @Test func lowPowerPreservesDirectionalSunlightButDropsCloudMotion() throws {
+    let clock = OrbitClock()
+    clock.start(in: DropletEnvironment(lowPower: true))
+    defer { clock.stop() }
+    let sequences = animations(clock.planet).compactMap { $0 as? CAKeyframeAnimation }
+    let light = try #require(sequences.first { $0.keyPath == "transform.rotation.z" })
+    let orbit = try #require(sequences.first { $0.keyPath == "position" })
+    #expect(light.beginTime == orbit.beginTime)
+    #expect(light.keyTimes == orbit.keyTimes)
+    #expect(sequences.filter { $0.keyPath == "path" }.count == 1)
+    let angles = try #require(light.values as? [Double])
+    #expect(abs(angles[30] + .pi / 2) < 0.0001)
+    #expect(abs(angles[60] + .pi) < 0.0001)
 }

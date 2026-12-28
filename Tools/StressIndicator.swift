@@ -8,13 +8,13 @@ import AVFoundation
 }
 
 @MainActor
-func stress(screen: NSScreen) async throws {
+func stress() async throws {
     let indicator = Indicator()
-    let probe = FrameProbe(screen: screen)
     let fixture = URL(fileURLWithPath: CommandLine.arguments[1])
     let samples = try SampleBuffer.read(fixture)
     let recognizer = Recognizer(models: URL(fileURLWithPath: ".deps/models"))
     indicator.recording()
+    let probe = try FrameProbe(panel: indicator.panel)
     try await Task.sleep(for: .milliseconds(500))
 
     probe.start(fps: 60)
@@ -54,7 +54,7 @@ func stress(screen: NSScreen) async throws {
             var times = [Double]()
             probe.start(fps: 120)
             for _ in 0..<6 {
-                indicator.recording()
+                indicator.recording(preparing: true)
                 let id = UUID()
                 let start = CACurrentMediaTime()
                 try await capture.start(id)
@@ -78,7 +78,7 @@ func stress(screen: NSScreen) async throws {
     for index in 0..<80 {
         let start = CACurrentMediaTime()
         indicator.recording()
-        indicator.update(SimulatedSpeech.sample(at: Double(index) / 20), seconds: 0)
+        indicator.update(SimulatedSpeech.sample(at: Double(index) / 20))
         longest = max(longest, 1000 * (CACurrentMediaTime() - start))
         try await Task.sleep(for: .milliseconds(35))
         if index.isMultiple(of: 3) {

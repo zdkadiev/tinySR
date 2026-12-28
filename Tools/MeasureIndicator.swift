@@ -41,6 +41,7 @@ private struct Usage {
 /// energy comparison would itself affect the refresh rate and wakeups.
 @MainActor
 final class FrameProbe: NSObject {
+    private let panel: NSPanel
     private let screen: NSScreen
     private var link: CADisplayLink?
     private var sampler: Timer?
@@ -48,7 +49,12 @@ final class FrameProbe: NSObject {
     private var timestamps = [Double]()
     private var displayUpdates = [Double]()
 
-    init(screen: NSScreen) { self.screen = screen }
+    init(panel: NSPanel) throws {
+        guard let screen = panel.screen else { throw CocoaError(.featureUnsupported) }
+        self.panel = panel
+        self.screen = screen
+        print("Screen maximum \(screen.maximumFramesPerSecond) Hz · scale \(screen.backingScaleFactor)")
+    }
 
     func start(fps: Int) {
         arrivals.removeAll(keepingCapacity: true)
@@ -85,6 +91,7 @@ final class FrameProbe: NSObject {
         link = nil
         sampler?.invalidate()
         sampler = nil
+        precondition(panel.screen == screen, "The indicator moved displays. Repeat the run on one screen.")
         for (kind, times) in [("callback", arrivals), ("link", timestamps), ("display", displayUpdates)] {
             if times.isEmpty && kind != "display" { continue }
             guard times.count > 1 else { print("pacing \(name) \(kind) unavailable"); continue }
@@ -105,12 +112,10 @@ private enum MeasureIndicator {
         app.setActivationPolicy(.accessory)
         Task {
             do {
-                guard let screen = NSScreen.main else { throw CocoaError(.featureUnsupported) }
-                print("Screen maximum \(screen.maximumFramesPerSecond) Hz · scale \(screen.backingScaleFactor)")
                 #if STRESS
-                try await stress(screen: screen)
+                try await stress()
                 #else
-                try await measure(screen: screen)
+                try await measure()
                 #endif
                 app.terminate(nil)
             } catch {
@@ -121,10 +126,10 @@ private enum MeasureIndicator {
         app.run()
     }
 
-    private static func measure(screen: NSScreen) async throws {
+    private static func measure() async throws {
         let pacing = CommandLine.arguments.contains("--frames") || CommandLine.arguments.contains("--passive")
         let seconds = Double(ProcessInfo.processInfo.environment["SAMPLE_SECONDS"] ?? "") ?? 8
-        let probe = FrameProbe(screen: screen)
+        guard seconds.isFinite, seconds > 0 else { throw CocoaError(.validationNumberTooSmall) }
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOAccelerator"))
         defer { if service != 0 { IOObjectRelease(service) } }
         try await Task.sleep(for: .milliseconds(350))
@@ -138,6 +143,13 @@ private enum MeasureIndicator {
         indicator.recording()
         CATransaction.flush()
         let shown = CACurrentMediaTime()
+        #if BASELINE
+        guard let panel = NSApp.windows.first(where: { $0 is NSPanel && $0.isVisible }) as? NSPanel
+        else { throw CocoaError(.featureUnsupported) }
+        #else
+        let panel = indicator.panel
+        #endif
+        let probe = try FrameProbe(panel: panel)
         print(String(format: "initial footprint=%.3f prepared=%.3f MiB init=%.3f first-show=%.3f ms",
                      cold.footprint, prepared.footprint, (initialized - start) * 1000, (shown - trigger) * 1000))
         for phase in ["listening", "speaking", "processing", "hidden"] {
@@ -167,7 +179,7 @@ private enum MeasureIndicator {
                     #if BASELINE
                     indicator.update(rms: level.rms, seconds: Int(elapsed))
                     #else
-                    indicator.update(level, seconds: Int(elapsed))
+                    indicator.update(level)
                     #endif
                     updates.append(1000 * (CACurrentMediaTime() - begin))
                 }

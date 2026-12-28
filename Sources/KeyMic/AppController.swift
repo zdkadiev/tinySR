@@ -8,13 +8,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         var target: InsertionTarget?
     }
 
-    private let capture = AudioCapture()
-    private let settings = Preferences()
-    private let shortcut = GlobalShortcut()
+    private let capture: AudioCapture
+    private let settings: Preferences
+    private let shortcut: GlobalShortcut
+    private let microphoneAccess: () -> AVAuthorizationStatus
     private let popover = NSPopover()
     private lazy var panel = SettingsPanel(settings: settings)
-    private lazy var indicator = Indicator()
-    private var statusItem: NSStatusItem!
+    private let indicator: Indicator
+    private var statusItem: NSStatusItem?
     private var gate = ShortcutGate()
     private var recording: Recording?
     private var meter: Task<Void, Never>?
@@ -22,19 +23,28 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var recent: String?
     private var expiration: Task<Void, Never>?
 
+    init(settings: Preferences = Preferences(), indicator: Indicator = Indicator(),
+         capture: AudioCapture = AudioCapture(), shortcut: GlobalShortcut = GlobalShortcut(),
+         microphoneAccess: @escaping () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) }) {
+        self.settings = settings
+        self.indicator = indicator
+        self.capture = capture
+        self.shortcut = shortcut
+        self.microphoneAccess = microphoneAccess
+        super.init()
+        shortcut.onEvent = { [weak self] down in self?.handle(down: down) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.target = self
-        statusItem.button?.action = #selector(togglePanel)
+        statusItem?.button?.target = self
+        statusItem?.button?.action = #selector(togglePanel)
         popover.behavior = .transient
         popover.delegate = self
         popover.contentViewController = panel
         panel.onRecordShortcut = { [weak self] in self?.shortcut.unregister() }
         panel.onRegister = { [weak self] key in try self?.bind(key) }
         panel.onCopy = { [weak self] in self?.copyRecent() }
-        shortcut.onEvent = { [weak self] down in self?.handle(down: down) }
-        // Prepare the hidden panel before the first hotkey. No animations run until recording.
-        indicator.onCancel = { [weak self] in self?.cancelRecording() }
 
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
@@ -77,8 +87,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func setIcon(_ symbol: String, title: String) {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
         image?.isTemplate = true
-        statusItem.button?.image = image
-        statusItem.button?.toolTip = title
+        statusItem?.button?.image = image
+        statusItem?.button?.toolTip = title
     }
 
     @objc private func togglePanel() {
@@ -90,7 +100,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func showPanel() {
-        guard let button = statusItem.button else { return }
+        guard let button = statusItem?.button else { return }
         NSApp.activate()
         panel.refresh()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
@@ -117,16 +127,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func startRecording() {
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+        let access = microphoneAccess()
+        guard access == .authorized else {
             showPanel()
-            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { panel.allowMicrophone() }
+            if access == .notDetermined { panel.allowMicrophone() }
             return
         }
         let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         let session = Recording()
         recording = session
-        setIcon("record.circle.fill", title: "Recording · Click to discard")
-        indicator.recording()
+        setIcon("mic", title: "Starting microphone")
+        indicator.recording(preparing: true)
 
         // Count startup as recording for the shortcut gate. A release or
         // discard while AX or Core Audio is busy cancels this exact session.
@@ -145,20 +156,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             do {
                 try await capture.start(session.id)
                 try Task.checkCancellation()
-                recording?.target = target
                 let start = ProcessInfo.processInfo.systemUptime
                 while !Task.isCancelled {
-                    try await Task.sleep(for: .milliseconds(50))
                     let state = try await capture.status(session.id)
                     try Task.checkCancellation()
                     let elapsed = ProcessInfo.processInfo.systemUptime - start
                     guard elapsed < 2 || state.frames > 0 else { throw SpeechError.audioUnavailable }
+                    if state.frames > 0 && recording?.target == nil {
+                        // Engine startup can return before the tap supplies audio.
+                        // Earth marks the first captured samples.
+                        recording?.target = target
+                        setIcon("record.circle.fill", title: "Recording · Click to discard")
+                        indicator.ready()
+                    } else {
+                        indicator.update(state.levels)
+                    }
                     if elapsed >= Double(SampleBuffer.limitSeconds)
                         || state.frames >= Recognizer.sampleRate * SampleBuffer.limitSeconds {
                         finishRecording()
                         return
                     }
-                    indicator.update(state.levels, seconds: Int(elapsed))
+                    try await Task.sleep(for: .milliseconds(50))
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -171,7 +189,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func finishRecording() {
         guard let active = recording else { return }
         guard let target = active.target else {
-            cancelRecording()
+            discard()
+            indicator.show("Microphone wasn’t ready · Try again", symbol: "mic.slash", color: .systemOrange)
             return
         }
         meter?.cancel()
