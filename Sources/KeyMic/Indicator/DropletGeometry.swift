@@ -8,22 +8,17 @@ import Foundation
     static let center = CGPoint(x: bounds.midX, y: bounds.midY)
     static let disk = bounds.insetBy(dx: 29, dy: 29)
 
-    private static func polar(_ angle: Double, _ radius: Double, tangent: Double = 0) -> CGPoint {
-        CGPoint(x: center.x + radius * cos(angle) - tangent * sin(angle),
-                y: center.y + radius * sin(angle) + tangent * cos(angle))
+    private static func polar(_ angle: Double, _ radius: Double) -> CGPoint {
+        CGPoint(x: center.x + radius * cos(angle), y: center.y + radius * sin(angle))
     }
 
     static let contours = cycle { phase in
         let path = CGMutablePath()
-        func radius(_ a: Double) -> Double {
-            19.2 + 0.9 * sin(phase) + 1.05 * sin(3 * a + phase) + 0.5 * cos(5 * a - 2 * phase)
-        }
-        let step = Double.pi / 6
-        path.move(to: polar(0, radius(0)))
-        for index in 0..<12 {
-            let a = Double(index) * step, b = a + step
-            path.addCurve(to: polar(b, radius(b)), control1: polar(a, radius(a), tangent: 3.3),
-                          control2: polar(b, radius(b), tangent: -3.3))
+        for i in 0..<72 {
+            let a = Double(i) * .pi / 36
+            let radius = 19.8 + 0.26 * sin(7 * a + phase) + 0.18 * cos(17 * a - 2 * phase)
+            let point = polar(a, radius)
+            if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }
         path.closeSubpath()
         return path
@@ -33,17 +28,17 @@ import Foundation
     /// share a traveling swell, but have different lifetimes and curl.
     static let flames = cycle { phase in
         let path = CGMutablePath()
-        for index in 0..<42 {
+        for index in 0..<52 {
             let i = Double(index)
-            let a = i * .pi / 21 + 0.033 * sin(i * 19 + phase)
+            let a = i * .pi / 26 + 0.034 * sin(i * 19 + phase)
             let crest = 0.5 + 0.5 * sin(i * 7.7 - 2 * phase + sin(phase + i))
-            let reach = 21.5 + 8.5 * crest * crest + 2.0 * sin(5 * a + phase)
-            let curl = 0.15 * sin(4 * a + phase) + 0.09 * cos(2 * phase - i)
-            let width = 0.14 + 0.04 * cos(i + phase)
-            path.move(to: polar(a - width, 14))
-            path.addCurve(to: polar(a + curl, reach), control1: polar(a - width, 23),
+            let reach = 23.2 + 11 * crest * crest * crest + 2.5 * sin(5 * a + phase)
+            let curl = 0.20 * sin(4 * a + phase) + 0.14 * cos(2 * phase - i)
+            let width = 0.086 + 0.032 * cos(i + phase)
+            path.move(to: polar(a - width, 10))
+            path.addCurve(to: polar(a + curl, reach), control1: polar(a - width, 22),
                           control2: polar(a - curl * 0.45, reach - 3))
-            path.addCurve(to: polar(a + width, 14), control1: polar(a + 0.05, reach - 4),
+            path.addCurve(to: polar(a + width, 10), control1: polar(a + 0.05, reach - 4),
                           control2: polar(a + width, 22 + 2 * crest))
             path.closeSubpath()
         }
@@ -57,9 +52,9 @@ import Foundation
             let i = Double(index)
             let a = i * 2 * .pi / 9 + 0.12 * sin(phase + i * 5)
             let span = 0.21 + 0.13 * cos(i + phase)
-            let reach = 32 + 6 * sin(2 * phase - i * 2.6)
+            let reach = 35 + 8 * sin(2 * phase - i * 2.6)
             let wind = 0.26 * cos(phase + 2 * i)
-            let thickness = 1.15 + 0.6 * sin(phase + 4.7 * i)
+            let thickness = 1.7 + 0.8 * sin(phase + 4.7 * i)
             path.move(to: polar(a - span, 17))
             path.addCurve(to: polar(a + span, 17), control1: polar(a - 0.12 + wind, reach),
                           control2: polar(a + span + wind, reach - 2))

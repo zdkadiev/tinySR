@@ -13,7 +13,7 @@ Offline dictation for macOS. One global shortcut records speech and inserts the 
 
 ## Living Sun
 
-The sun breathes from the center out. Speech stretches the surface and drives the internal currents, flames, and surrounding light. Colors converge during transcription. Successful delivery ends with a pulse and fade. Enable **Completion sound** for a quiet cue. Cancellation stays silent.
+The sun breathes from the center out. Speech expands the corona horizontally while the textured disk stays round. The three speech bands drive the disk, curling flames, and glow independently. Colors converge during transcription. Successful delivery ends with a pulse and fade. Enable **Completion sound** for a quiet cue. Cancellation stays silent.
 
 Earth marks the first captured samples. It starts at twelve o’clock, eases clockwise one tick each second and completes a lap every minute. The orbit's tilt and proportions vary between recordings. The globe turns on an inclined axis with independently drifting clouds and a sunlit hemisphere. The panel is click-through and never takes keyboard focus.
 

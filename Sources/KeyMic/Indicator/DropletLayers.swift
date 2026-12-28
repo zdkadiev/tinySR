@@ -20,7 +20,7 @@ struct DropletLayers {
     let swirl = CAGradientLayer()
     let wave = CAShapeLayer()
     let current = CAShapeLayer()
-    let surface = CALayer()
+    let surface = Photosphere()
     let activeRegions = CAShapeLayer()
     let limb = CAGradientLayer()
     let core = CAGradientLayer()
@@ -53,32 +53,32 @@ struct DropletLayers {
             layer.frame = bounds
             corona.addSublayer(layer)
         }
-        for layer in [color, swirl, surface, activeRegions, current, wave, core, limb] {
+        for layer in [color, swirl, activeRegions, current, wave, core, limb] {
             layer.frame = bounds
             liquid.addSublayer(layer)
         }
+        liquid.insertSublayer(surface.layer, above: swirl)
         for layer in [halo, fire, core, heart, limb] {
             layer.type = .radial
             layer.startPoint = CGPoint(x: 0.5, y: 0.5)
             layer.endPoint = CGPoint(x: 1, y: 1)
         }
-        let white = NSColor.white
         let lemon = NSColor(srgbRed: 1, green: 0.96, blue: 0.62, alpha: 1)
         let gold = NSColor(srgbRed: 1, green: 0.72, blue: 0.08, alpha: 1)
         let orange = NSColor(srgbRed: 1, green: 0.29, blue: 0.018, alpha: 1)
-        halo.locations = [0, 0.39, 0.59, 0.82, 1]
+        halo.locations = [0, 0.41, 0.52, 0.70, 0.85, 1]
         flames.frame = bounds
         flames.path = DropletGeometry.flames[0]
         fire.mask = flames
-        fire.colors = [white.cgColor, lemon.cgColor, gold.cgColor, orange.cgColor,
-                       NSColor(srgbRed: 1, green: 0.08, blue: 0.16, alpha: 0.54).cgColor,
+        fire.colors = [gold.cgColor, lemon.cgColor, gold.cgColor, orange.cgColor,
+                       NSColor(srgbRed: 1, green: 0.09, blue: 0.02, alpha: 0.6).cgColor,
                        orange.withAlphaComponent(0).cgColor]
-        fire.locations = [0, 0.36, 0.435, 0.5, 0.57, 0.68]
+        fire.locations = [0, 0.38, 0.47, 0.54, 0.65, 0.8]
         arcs.path = DropletGeometry.prominences[0]
         arcs.fillColor = gold.withAlphaComponent(0.75).cgColor
         sparks.path = DropletGeometry.flames[7]
-        sparks.fillColor = lemon.withAlphaComponent(0.54).cgColor
-        sparks.setAffineTransform(CGAffineTransform(rotationAngle: 0.46).scaledBy(x: 0.84, y: 0.84))
+        sparks.fillColor = lemon.withAlphaComponent(0.34).cgColor
+        sparks.setAffineTransform(CGAffineTransform(rotationAngle: 0.46).scaledBy(x: 0.9, y: 0.9))
 
         wisps.contents = Plasma.corona
         mask.frame = bounds
@@ -95,35 +95,29 @@ struct DropletLayers {
         swirl.startPoint = CGPoint(x: 0.5, y: 0.5)
         swirl.endPoint = CGPoint(x: 1, y: 0.5)
         swirl.opacity = 0.84
-        surface.frame = DropletGeometry.disk.insetBy(dx: -2, dy: -2)
-        surface.contents = Plasma.surface
-        surface.opacity = 0.33
+        surface.layer.opacity = 0.93
         activeRegions.path = DropletGeometry.activeRegions[0]
-        activeRegions.fillColor = lemon.withAlphaComponent(0.47).cgColor
+        activeRegions.fillColor = NSColor(srgbRed: 0.6, green: 0.065, blue: 0, alpha: 0.46).cgColor
         activeRegions.setAffineTransform(CGAffineTransform(rotationAngle: 0.26))
-        limb.frame = surface.frame
-        limb.colors = [white.withAlphaComponent(0.09).cgColor, white.withAlphaComponent(0).cgColor,
-                       orange.withAlphaComponent(0.16).cgColor,
-                       NSColor(srgbRed: 0.48, green: 0.04, blue: 0.09, alpha: 0.44).cgColor,
-                       lemon.withAlphaComponent(0.9).cgColor]
-        limb.locations = [0, 0.54, 0.74, 0.89, 1]
+        limb.frame = surface.layer.frame
+        limb.colors = [orange.withAlphaComponent(0).cgColor, orange.withAlphaComponent(0).cgColor,
+                       NSColor(srgbRed: 0.74, green: 0.075, blue: 0.01, alpha: 0.34).cgColor,
+                       gold.withAlphaComponent(0.48).cgColor]
+        limb.locations = [0, 0.67, 0.88, 0.98]
         current.path = DropletGeometry.waves[4]
         current.fillColor = coolCurrent[0]
-        current.strokeColor = white.withAlphaComponent(0.55).cgColor
-        current.lineWidth = 0.42
+        current.opacity = 0.18
         current.setAffineTransform(CGAffineTransform(rotationAngle: -0.75))
         wave.path = DropletGeometry.waves[0]
         wave.fillColor = warmCurrent[0]
-        wave.strokeColor = white.withAlphaComponent(0.64).cgColor
-        wave.lineWidth = 0.36
+        wave.opacity = 0.22
         core.frame = DropletGeometry.disk
-        core.colors = [white.cgColor, white.withAlphaComponent(0.98).cgColor,
-                       lemon.withAlphaComponent(0.88).cgColor, gold.withAlphaComponent(0.33).cgColor,
+        core.colors = [lemon.withAlphaComponent(0.48).cgColor, gold.withAlphaComponent(0.26).cgColor,
                        orange.withAlphaComponent(0).cgColor]
-        core.locations = [0, 0.16, 0.37, 0.73, 1]
-        heart.colors = [white.cgColor, lemon.withAlphaComponent(0.9).cgColor,
-                        gold.withAlphaComponent(0.42).cgColor, orange.withAlphaComponent(0).cgColor]
-        heart.locations = [0, 0.29, 0.55, 1]
+        core.locations = [0, 0.46, 1]
+        heart.colors = [lemon.withAlphaComponent(0.7).cgColor, gold.withAlphaComponent(0.58).cgColor,
+                        orange.withAlphaComponent(0.3).cgColor, orange.withAlphaComponent(0).cgColor]
+        heart.locations = [0, 0.35, 0.58, 1]
         heart.opacity = 0
     }
 
@@ -136,12 +130,11 @@ struct DropletLayers {
         sparks.isHidden = simple
         current.isHidden = simple
         swirl.isHidden = simple
-        surface.isHidden = simple
         activeRegions.isHidden = simple
-        wisps.isHidden = simple
-        rim.strokeColor = environment.increaseContrast && !environment.dark
-            ? NSColor.black.cgColor : NSColor(srgbRed: 1, green: 0.98, blue: 0.73, alpha: 0.92).cgColor
-        rim.lineWidth = environment.increaseContrast ? 1.5 : 0.55
+        wisps.isHidden = environment.reduceTransparency
+        rim.isHidden = !environment.increaseContrast
+        rim.strokeColor = environment.dark ? NSColor.white.cgColor : NSColor.black.cgColor
+        rim.lineWidth = 1.5
     }
 
     func setScale(_ scale: CGFloat) {

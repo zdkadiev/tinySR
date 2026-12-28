@@ -40,6 +40,7 @@ final class DropletRenderer {
             layers.core.opacity = environment.reduceMotion ? 0.68 : 1
             layers.heart.opacity = 0
             layers.apply(environment)
+            layers.surface.animate(from: start - seed, in: environment)
             if preparing { layers.clock.stop() } else { layers.clock.start(in: environment, seed: seed) }
             scheduleColors(blend: restarting)
             scheduleMotion()
@@ -78,7 +79,10 @@ final class DropletRenderer {
             if motionChanged { layers.removeAnimations() }
             layers.apply(next)
             scheduleColors(blend: true)
-            if loopsChanged { scheduleMotion() }
+            if loopsChanged {
+                layers.surface.animate(from: start - seed, in: next)
+                scheduleMotion()
+            }
             if phase.recording && loopsChanged { layers.clock.refresh(next) }
             if motionChanged && phase != .starting { respond() }
         }
@@ -160,12 +164,16 @@ final class DropletRenderer {
             return
         }
         layers.core.opacity = 1
-        let width = phase == .processing ? 0.94 : reaction.width
-        let stretch = CATransform3DMakeScale(width, reaction.height, 1)
+        // Keep the solar disk round. Most of the horizontal response belongs
+        // to the erupting corona, while bass expands the disk itself.
+        let pressure = (reaction.height - 1) * 0.5
+        let width = 1 + pressure + (reaction.width - 1) * 0.085
+        let stretch = CATransform3DMakeScale(width, 1 + pressure, 1)
         animate(layers.body, "transform", to: NSValue(caTransform3D: stretch), duration: duration)
         animate(layers.wave, "transform.rotation.z", to: 0.26 + reaction.wave * 0.085, duration: duration)
-        let extent = phase == .processing ? 0.84 : reaction.flareScale
-        animate(layers.corona, "transform.scale", to: extent, duration: duration)
+        let extent = phase == .processing ? 1.03 : reaction.flareScale
+        let jets = CATransform3DMakeScale(extent * (1 + (reaction.width - 1) * 0.45), extent, 1)
+        animate(layers.corona, "transform", to: NSValue(caTransform3D: jets), duration: duration)
         animate(layers.halo, "opacity", to: reaction.shine, duration: duration)
     }
 
@@ -224,8 +232,11 @@ final class DropletRenderer {
         } else {
             layers.swirl.removeAnimation(forKey: "colors")
         }
+        let gold = OKLCH(0.90, 0.19, 84).color
+        let amber = OKLCH(0.76, 0.22, 53).color
+        let ember = OKLCH(0.62, 0.24, 31).color.copy(alpha: 0.81)!
         tint(layers.halo, frames.map {
-            [$0[0], $0[1], $0[2].copy(alpha: 0.68)!, $0[0].copy(alpha: 0.13)!, $0[0].copy(alpha: 0)!]
+            [gold, amber, ember, $0[1].copy(alpha: 0.4)!, $0[2].copy(alpha: 0.14)!, $0[2].copy(alpha: 0)!]
         })
     }
 
@@ -257,7 +268,7 @@ final class DropletRenderer {
         let flow = phase == .processing && moving
         let stops = [[0, 0.5, 1], [0.18, 0.52, 0.82], [0.37, 0.5, 0.63], [0.12, 0.48, 0.88], [0, 0.5, 1]]
         loop(layers.color, "locations", stops, 1.7, enabled: flow, origin: processingStart)
-        loop(layers.heart, "opacity", [0.0, 0.19, 0.52, 0.17, 0.0], 1.7, enabled: flow, origin: processingStart)
+        loop(layers.heart, "opacity", [0.0, 0.12, 0.34, 0.12, 0.0], 1.7, enabled: flow, origin: processingStart)
         layers.heart.opacity = phase == .processing && !moving ? 0.45 : 0
     }
 
@@ -270,7 +281,7 @@ final class DropletRenderer {
         loop(layers.core, "transform.scale", [0.54, 1.42, 0.54], period,
              enabled: moving, origin: origin)
         for layer in [layers.liquid, layers.rim] {
-            loop(layer, "transform.scale", [0.93, 1.08, 0.93], period,
+            loop(layer, "transform.scale", [0.96, 1.04, 0.96], period,
                  enabled: moving, origin: origin + 0.16)
         }
         loop(layers.halo, "transform.scale", [0.73, 1.0, 0.73], period,

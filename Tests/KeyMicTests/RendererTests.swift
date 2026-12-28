@@ -156,7 +156,7 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
     let sequences = animations(droplet.root).compactMap { $0 as? CAKeyframeAnimation }
     let flow = try #require(sequences.first { $0.keyPath == "locations" })
     #expect(flow.beginTime >= release)
-    let heart = try #require(sequences.first { $0.keyPath == "opacity" })
+    let heart = try #require(sequences.first { $0.keyPath == "opacity" && $0.duration == flow.duration })
     #expect(heart.beginTime == flow.beginTime)
     #expect(heart.values?.first as? Double == 0)
     droplet.stop()
@@ -172,9 +172,9 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
     droplet.root.render(in: context)
     let rgba = try #require(context.data?.assumingMemoryBound(to: UInt8.self))
     let center = 4 * (width / 2 * width + width / 2)
-    #expect(rgba[center] > 232)
-    #expect(rgba[center + 1] > 200)
-    #expect(rgba[center + 2] > 110)
+    #expect(rgba[center] > 210)
+    #expect(rgba[center + 1] > 140)
+    #expect(Int(rgba[center + 1]) - Int(rgba[center + 2]) > 45)
     #expect(rgba[center + 4 * 25 + 3] > 30)
     #expect(rgba[3] == 0)
 }
@@ -411,4 +411,63 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
         let count = cycle.filter(hasCollapsedEdge).count
         #expect(count == 0)
     }
+}
+
+@MainActor @Test func solarDiskStaysRoundAndTexturedWhenSpeakingAndProcessing() throws {
+    let sun = DropletRenderer()
+    sun.activate(in: DropletEnvironment(hour: 1, dark: true), seed: 1.8)
+    defer { sun.stop() }
+    let body = try #require(sun.root.sublayers?.first)
+    let disk = try #require(body.sublayers?.first { $0.mask is CAShapeLayer })
+    let silhouette = try #require((disk.mask as? CAShapeLayer)?.path)
+    let radius = silhouette.boundingBoxOfPath
+    #expect(abs(radius.width - radius.height) < 1)
+    sun.update(speaking)
+    let size = disk.convert(radius, to: sun.root)
+    #expect(abs(size.width - size.height) / size.height < 0.12)
+    sun.process()
+    let context = try #require(CGContext(data: nil, width: 192, height: 192, bitsPerComponent: 8,
+        bytesPerRow: 4 * 192, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.scaleBy(x: 2, y: 2)
+    sun.root.render(in: context)
+    let rgba = try #require(context.data?.assumingMemoryBound(to: UInt8.self))
+    var warm = 0, white = 0, contrast = 0, count = 0
+    for y in 67..<126 {
+        for x in 67..<126 where hypot(Double(x - 96), Double(y - 96)) < 29 {
+            let i = (y * 192 + x) * 4
+            let r = Int(rgba[i]), g = Int(rgba[i + 1]), b = Int(rgba[i + 2])
+            if r > 165 && r >= g && g > b + 32 { warm += 1 }
+            if min(r, g, b) > 222 { white += 1 }
+            if abs(g - Int(rgba[i + 5])) > 18 { contrast += 1 }
+            count += 1
+        }
+    }
+    #expect(warm > count * 9 / 10)
+    #expect(white < count / 50)
+    #expect(contrast > count / 6)
+}
+
+@MainActor @Test func movingGranulesChangeTilesOnlyBehindTheVisibleSample() throws {
+    let surface = Photosphere()
+    #expect(surface.layer.contents == nil)
+    surface.animate(from: 4, in: DropletEnvironment())
+    let overlay = try #require(surface.layer.sublayers?.first)
+    let even = try #require(surface.layer.animation(forKey: "contentsRect") as? CAKeyframeAnimation)
+    let odd = try #require(overlay.animation(forKey: "contentsRect") as? CAKeyframeAnimation)
+    let fade = try #require(overlay.animation(forKey: "opacity") as? CAKeyframeAnimation)
+    let alpha = try #require(fade.values as? [Double])
+    let bottom = try #require(even.values as? [NSValue])
+    let top = try #require(odd.values as? [NSValue])
+    #expect(even.beginTime == odd.beginTime && even.beginTime == fade.beginTime)
+    #expect(even.keyTimes == odd.keyTimes && even.keyTimes == fade.keyTimes)
+    #expect(even.calculationMode == .discrete && odd.calculationMode == .discrete)
+    #expect(fade.calculationMode == .linear)
+    #expect(bottom.first == bottom.last && top.first == top.last && alpha.first == alpha.last)
+    try #require(alpha.count > 2 && alpha.count == bottom.count && alpha.count == top.count)
+    for i in 1..<alpha.count {
+        if top[i] != top[i - 1] { #expect(alpha[i] == 0) }
+        if bottom[i] != bottom[i - 1] { #expect(alpha[i] == 1) }
+    }
+    surface.animate(from: 8, in: DropletEnvironment(lowPower: true))
+    #expect(animations(surface.layer).isEmpty)
 }
