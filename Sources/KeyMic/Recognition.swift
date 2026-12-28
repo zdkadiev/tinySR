@@ -1,0 +1,139 @@
+import CTinyASR
+import Foundation
+
+enum Language: String, CaseIterable, Sendable {
+    case automatic = "auto", english = "en", russian = "ru", ukrainian = "uk"
+
+    var title: String {
+        switch self {
+        case .automatic: "Auto-detect"
+        case .english: "English"
+        case .russian: "Русский"
+        case .ukrainian: "Українська"
+        }
+    }
+}
+
+struct Transcript: Equatable, Sendable {
+    let text: String
+    let language: Language
+}
+
+enum SpeechError: LocalizedError, Equatable {
+    case noSpeech
+    case audioUnavailable
+    case audioConversion
+    case fileTooLong
+    case languageDetection
+    case model(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .noSpeech: "No speech detected"
+        case .audioUnavailable: "Check your input microphone"
+        case .audioConversion: "Couldn’t convert the input audio"
+        case .fileTooLong: "Choose an audio file of five minutes or less"
+        case .languageDetection: "Select a language in KeyMic"
+        case .model(let reason): "TinyASR: \(reason)"
+        }
+    }
+}
+
+struct WordStream {
+    private struct Word: Decodable {
+        let text: String
+        let join: Bool?
+    }
+
+    private var text = ""
+
+    mutating func append(_ json: Data) throws {
+        for word in try JSONDecoder().decode([Word].self, from: json) {
+            if !text.isEmpty && word.join != true { text.append(" ") }
+            text.append(word.text)
+        }
+    }
+
+    // Dictation is a single editable line, including in terminal prompts.
+    var singleLine: String {
+        text.components(separatedBy: CharacterSet.controlCharacters.union(.whitespacesAndNewlines))
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
+
+/// Each call owns its native objects and worker threads. Nothing stays loaded between dictations.
+struct Recognizer: Sendable {
+    static let sampleRate = 16_000
+    let models: URL
+    // Four workers were fastest across all three languages on an M4 Pro.
+    private let threads = UInt32(min(4, ProcessInfo.processInfo.activeProcessorCount))
+    private var vad: URL { models.appendingPathComponent("silero_vad.onnx") }
+
+    func transcribe(_ samples: [Float], language: Language) throws -> Transcript {
+        guard !samples.isEmpty else { throw SpeechError.noSpeech }
+        let selected = try language == .automatic ? detect(in: samples) : language
+        try Task.checkCancellation()
+
+        let pack = models.appendingPathComponent("en-ru-uk.tzf")
+        var error = [CChar](repeating: 0, count: 512)
+        guard let model = tinyasr_load_file(pack.path, vad.path, &error, 512) else {
+            throw SpeechError.model(Self.message(error))
+        }
+        defer { tinyasr_free(model) }
+        tinyasr_set_threads(model, threads)
+
+        guard let file = tinyasr_file_new(model, selected.rawValue, 0, &error, 512) else {
+            throw SpeechError.model(Self.message(error))
+        }
+        defer { tinyasr_file_free(file) }
+
+        var words = WordStream()
+        func drain() throws {
+            while let json = tinyasr_file_next(file) {
+                try Task.checkCancellation()
+                // The native string expires on the next call.
+                try words.append(Data(bytes: json, count: strlen(json)))
+            }
+        }
+        try samples.withUnsafeBufferPointer { pcm in
+            let chunk = Self.sampleRate
+            for offset in stride(from: 0, to: pcm.count, by: chunk) {
+                try Task.checkCancellation()
+                tinyasr_file_push(file, pcm.baseAddress?.advanced(by: offset), min(chunk, pcm.count - offset))
+                try drain()
+            }
+        }
+        tinyasr_file_finish(file)
+        try drain()
+        let text = words.singleLine
+        guard !text.isEmpty else { throw SpeechError.noSpeech }
+        return Transcript(text: text, language: selected)
+    }
+
+    private func detect(in samples: [Float]) throws -> Language {
+        let bytes = try Data(contentsOf: models.appendingPathComponent("tinylid.bin"), options: .mappedIfSafe)
+        guard let detector = bytes.withUnsafeBytes({ tinylid_load($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }) else {
+            throw SpeechError.model("Can’t load the language detector")
+        }
+        defer { tinylid_free(detector) }
+        let voice = try Data(contentsOf: vad, options: .mappedIfSafe)
+        let configured = voice.withUnsafeBytes {
+            tinylid_set_vad(detector, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        }
+        guard configured == 0 else { throw SpeechError.model("Can’t load the speech detector") }
+        tinylid_set_threads(detector, threads)
+
+        var code = [CChar](repeating: 0, count: 32)
+        let candidates = Language.allCases.filter { $0 != .automatic }.map(\.rawValue).joined(separator: ",")
+        let result = tinylid_detect(detector, samples, samples.count, candidates, &code, 32, nil)
+        if result == 0 { throw SpeechError.noSpeech }
+        guard result == 1, let language = Language(rawValue: Self.message(code)), language != .automatic else {
+            throw SpeechError.languageDetection
+        }
+        return language
+    }
+
+    private static func message(_ chars: [CChar]) -> String {
+        chars.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+    }
+}
