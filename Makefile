@@ -1,4 +1,4 @@
-.PHONY: app prepare test check install benchmark preview
+.PHONY: app prepare test check install benchmark preview benchmark-indicator stress-indicator
 
 app: prepare
 	swift build -c release
@@ -18,6 +18,12 @@ install: app
 
 benchmark: app
 	Tools/smoke.sh --measure
+
+benchmark-indicator:
+	Tools/benchmark-indicator.sh
+
+stress-indicator: prepare
+	Tools/benchmark-indicator.sh --stress $(STRESS_ARGS)
 
 preview: .build/KeyMicPreview
 	$< $(PREVIEW_ARGS)
