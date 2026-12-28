@@ -57,31 +57,70 @@ import Foundation
             let i = Double(index)
             let a = i * 2 * .pi / 9 + 0.12 * sin(phase + i * 5)
             let span = 0.21 + 0.13 * cos(i + phase)
-            let reach = 33 + 6 * sin(2 * phase - i * 2.6)
+            let reach = 32 + 6 * sin(2 * phase - i * 2.6)
             let wind = 0.26 * cos(phase + 2 * i)
+            let thickness = 1.15 + 0.6 * sin(phase + 4.7 * i)
             path.move(to: polar(a - span, 17))
             path.addCurve(to: polar(a + span, 17), control1: polar(a - 0.12 + wind, reach),
                           control2: polar(a + span + wind, reach - 2))
+            path.addCurve(to: polar(a - span + 0.045, 17),
+                          control1: polar(a + span + wind - 0.02, reach - 2.25),
+                          control2: polar(a - 0.10 + wind, reach - thickness))
+            path.closeSubpath()
         }
         return path
     }
 
-    static let waves = cycle { phase in
-        let rise = 9 * sin(phase), fall = 8 * cos(phase)
+    /// Orthographic projection on a rotating photosphere. The front meridian
+    /// moves fastest. A feature approaches zero apparent width at the limb.
+    private static func surface(_ longitude: Double, _ latitude: Double) -> CGPoint {
+        let x = cos(latitude) * sin(longitude), y = sin(latitude)
+        return CGPoint(x: center.x + 20.8 * x, y: center.y + 20.8 * y)
+    }
+
+    /// Traveling streams wrap around the curved surface at different latitudes.
+    static let waves = cycle(count: 32) { phase in
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: 21, y: 48 + fall))
-        path.addCurve(to: CGPoint(x: 75, y: 48 - rise),
-                      control1: CGPoint(x: 35 + rise, y: 14 + 1.5 * fall),
-                      control2: CGPoint(x: 58 + fall, y: 82 + 1.6 * rise))
-        path.addCurve(to: CGPoint(x: 21, y: 48 + fall),
-                      control1: CGPoint(x: 50 + fall, y: 37 + 1.8 * rise),
-                      control2: CGPoint(x: 43 + rise, y: 58 - 1.7 * fall))
+        @MainActor func edge(_ index: Int, side: Double) -> CGPoint {
+            let lon = (Double(index) / 32 - 0.5) * .pi
+            let wave = 2 * lon - phase
+            let latitude = 0.48 * sin(wave) + 0.18 * cos(3 * lon - 2 * phase)
+            let width = (0.25 + 0.13 * cos(wave - 0.7)) * cos(lon)
+            return surface(lon, latitude + side * width)
+        }
+        path.move(to: edge(0, side: 1))
+        for index in 1...32 { path.addLine(to: edge(index, side: 1)) }
+        for index in (1..<32).reversed() { path.addLine(to: edge(index, side: -1)) }
         path.closeSubpath()
         return path
     }
 
-    private static func cycle(_ draw: (Double) -> CGPath) -> [CGPath] {
-        let frames = (0..<16).map { draw(Double($0) * .pi / 8) }
+    /// Bright convection cells turn with the sphere. A cell behind the
+    /// horizon shrinks below pixel size. Nonzero edges prevent CA from
+    /// dropping vertices and connecting separate regions mid-interpolation.
+    static let activeRegions = cycle(count: 40) { phase in
+        let path = CGMutablePath()
+        for index in 0..<24 {
+            let i = Double(index)
+            let latitude = 1.12 * sin(1.37 * i)
+            let longitude = 2.4 * i + phase
+            let facing = max(0, cos(latitude) * cos(longitude))
+            let size = (0.14 + 0.07 * sin(4.1 * i + 2 * phase)) * max(0.018, min(1, facing * 4))
+            for vertex in 0..<9 {
+                let t = Double(vertex) * 2 * .pi / 9
+                let r = size * (1 + 0.32 * sin(3 * t + phase + i))
+                let lon = longitude + r * cos(t)
+                let lat = latitude + r * (0.48 * sin(t) + 0.3 * cos(t + i))
+                let point = surface(lon, lat)
+                if vertex == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            path.closeSubpath()
+        }
+        return path
+    }
+
+    private static func cycle(count: Int = 16, _ draw: (Double) -> CGPath) -> [CGPath] {
+        let frames = (0..<count).map { draw(2 * Double.pi * Double($0) / Double(count)) }
         return frames + [frames[0]]
     }
 }

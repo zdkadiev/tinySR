@@ -45,25 +45,27 @@ enum Earth {
     ])
 
     /// Two adjacent copies of the world let longitude cross the date line
-    /// continuously. Clamp each row to the visible hemisphere. On the far
-    /// side its two edges project to the same point, giving zero area while
-    /// retaining exactly the same path commands for Core Animation.
+    /// continuously. Clip to the visible hemisphere, leaving a subpixel
+    /// separation at the limb. CA would discard coincident vertices and
+    /// interpolate between unrelated landmasses.
     private static func revolution(_ regions: [[Row]]) -> [CGPath] {
         let c = cos(tilt), s = sin(tilt)
         return (0...48).map { frame in
             let path = CGMutablePath()
             let angle = 65 + 360 * Double(frame) / 48
             for longitude in [angle, angle - 360] {
-                func project(_ latitude: Double, _ edge: Double) -> CGPoint {
-                    let lat = latitude * .pi / 180
+                func project(_ row: Row, west: Bool) -> CGPoint {
+                    let edge = west ? row.west : row.east
+                    let lat = row.latitude * .pi / 180
                     let lon = max(-90, min(90, edge + longitude)) * .pi / 180
-                    let x = cos(lat) * sin(lon), y = sin(lat)
+                    let x = cos(lat) * sin(lon) + (west ? -0.0005 : 0.0005)
+                    let y = sin(lat)
                     return CGPoint(x: radius * (1 + x * c + y * s), y: radius * (1 - x * s + y * c))
                 }
                 for region in regions {
-                    path.move(to: project(region[0].latitude, region[0].west))
-                    for row in region.dropFirst() { path.addLine(to: project(row.latitude, row.west)) }
-                    for row in region.reversed() { path.addLine(to: project(row.latitude, row.east)) }
+                    path.move(to: project(region[0], west: true))
+                    for row in region.dropFirst() { path.addLine(to: project(row, west: true)) }
+                    for row in region.reversed() { path.addLine(to: project(row, west: false)) }
                     path.closeSubpath()
                 }
             }

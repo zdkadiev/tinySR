@@ -137,3 +137,48 @@ private func rgb(_ color: CGColor) -> [CGFloat] {
     #expect(low.shine < voiced.shine)
     #expect(low.flareScale < voiced.flareScale)
 }
+
+@MainActor @Test func solarCurrentsFollowTheSphereAndRotatingRegionsDisappearAtTheLimb() throws {
+    func vertices(_ path: CGPath) -> [CGPoint] {
+        var points = [CGPoint]()
+        path.applyWithBlock { item in
+            let element = item.pointee
+            if element.type == .moveToPoint || element.type == .addLineToPoint {
+                points.append(element.points[0])
+            }
+        }
+        return points
+    }
+    let center = DropletGeometry.center
+    for sequence in [DropletGeometry.waves, DropletGeometry.activeRegions] {
+        let start = try #require(sequence.first)
+        #expect(start == sequence.last)
+        let count = vertices(start).count
+        #expect(count > 20)
+        for frame in sequence {
+            let points = vertices(frame)
+            #expect(points.count == count)
+            #expect(points.allSatisfy { hypot($0.x - center.x, $0.y - center.y) < 21.1 })
+        }
+    }
+    // Shrink behind the star, keeping nonzero segments. Core Animation
+    // discards zero-length lines before interpolating compound paths.
+    let regions = DropletGeometry.activeRegions
+    let front = vertices(regions[0])
+    let back = vertices(regions[(regions.count - 1) / 2])
+    try #require(front.count >= 2 && back.count >= 2)
+    #expect(front[0] != front[1])
+    let length = hypot(back[0].x - back[1].x, back[0].y - back[1].y)
+    #expect(length > 0 && length < 0.1)
+}
+
+@MainActor @Test func solarProminencesFormTaperedLoopsWithoutOpenEnds() {
+    for frame in DropletGeometry.prominences {
+        var loops = 0, closed = 0
+        frame.applyWithBlock { item in
+            if item.pointee.type == .moveToPoint { loops += 1 }
+            if item.pointee.type == .closeSubpath { closed += 1 }
+        }
+        #expect(loops > 0 && loops == closed)
+    }
+}

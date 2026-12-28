@@ -387,3 +387,28 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
     #expect(abs(angles[30] + .pi / 2) < 0.0001)
     #expect(abs(angles[60] + .pi) < 0.0001)
 }
+
+@MainActor @Test func projectedEdgesKeepStableTopologyWhenConvertedToDisplayPrecision() {
+    // Core Animation simplifies zero-length edges when it converts the
+    // model to its interpolation format. One lost edge can join two regions.
+    func hasCollapsedEdge(_ path: CGPath) -> Bool {
+        var previous = SIMD2<Float>.zero, first = SIMD2<Float>.zero
+        var collapsed = false
+        path.applyWithBlock { item in
+            let element = item.pointee
+            if element.type == .closeSubpath {
+                if previous == first { collapsed = true }
+                return
+            }
+            let point = SIMD2(Float(element.points[0].x), Float(element.points[0].y))
+            if element.type == .moveToPoint { first = point }
+            if element.type == .addLineToPoint && point == previous { collapsed = true }
+            previous = point
+        }
+        return collapsed
+    }
+    for cycle in [Earth.continents, Earth.clouds, DropletGeometry.waves, DropletGeometry.activeRegions] {
+        let count = cycle.filter(hasCollapsedEdge).count
+        #expect(count == 0)
+    }
+}

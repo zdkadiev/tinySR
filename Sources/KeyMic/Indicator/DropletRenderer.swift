@@ -34,7 +34,7 @@ final class DropletRenderer {
             root.transform = CATransform3DMakeScale(0.25, 0.25, 1)
             layers.body.transform = preparing && !environment.reduceMotion
                 ? CATransform3DMakeScale(0.55, 0.55, 1) : CATransform3DIdentity
-            layers.wave.position.y = DropletGeometry.bounds.midY
+            layers.wave.transform = CATransform3DMakeRotation(0.26, 0, 0, 1)
             layers.corona.transform = CATransform3DMakeScale(reaction.flareScale, reaction.flareScale, 1)
             layers.halo.opacity = reaction.shine
             layers.core.opacity = environment.reduceMotion ? 0.68 : 1
@@ -152,7 +152,7 @@ final class DropletRenderer {
         let duration = attack ? 0.08 : 0.15
         if environment.reduceMotion {
             layers.body.transform = CATransform3DIdentity
-            layers.wave.position.y = DropletGeometry.center.y
+            layers.wave.transform = CATransform3DMakeRotation(0.26, 0, 0, 1)
             layers.corona.transform = CATransform3DMakeScale(0.95, 0.95, 1)
             // The core remains visible with Reduce Transparency and Increase Contrast.
             let brightness = min(1, 0.68 + Float(reaction.width - 1) * 0.45)
@@ -163,8 +163,7 @@ final class DropletRenderer {
         let width = phase == .processing ? 0.94 : reaction.width
         let stretch = CATransform3DMakeScale(width, reaction.height, 1)
         animate(layers.body, "transform", to: NSValue(caTransform3D: stretch), duration: duration)
-        let y = DropletGeometry.center.y + reaction.wave
-        animate(layers.wave, "position.y", to: y, duration: duration)
+        animate(layers.wave, "transform.rotation.z", to: 0.26 + reaction.wave * 0.085, duration: duration)
         let extent = phase == .processing ? 0.84 : reaction.flareScale
         animate(layers.corona, "transform.scale", to: extent, duration: duration)
         animate(layers.halo, "opacity", to: reaction.shine, duration: duration)
@@ -244,13 +243,13 @@ final class DropletRenderer {
         loop(layers.wave, "fillColor", layers.warmCurrent, 3.1 + 0.4 * cos(seed), enabled: moving)
         loop(layers.current, "path", DropletGeometry.waves, 2.47 + 0.35 * sin(seed), enabled: detailed)
         loop(layers.current, "fillColor", layers.coolCurrent, 4.7 + 0.6 * sin(seed), enabled: detailed)
-        loop(layers.current, "transform.rotation.z", [0.0, -2 * Double.pi], 5.2 + sin(seed), enabled: detailed)
-        loop(layers.swirl, "transform.rotation.z", [0.0, 2 * Double.pi], 3.9 + cos(seed), enabled: detailed)
+        loop(layers.swirl, "transform.rotation.z", [0.0, 2 * Double.pi], 5.4 + cos(seed), enabled: detailed)
         loop(layers.flames, "path", DropletGeometry.flames, 2.4 + 0.32 * sin(seed), enabled: moving)
         loop(layers.sparks, "path", DropletGeometry.flames, 1.78 + 0.26 * cos(seed), enabled: detailed)
         loop(layers.arcs, "path", DropletGeometry.prominences, 4.3 + 0.56 * cos(seed), enabled: detailed)
-        loop(layers.surface, "transform.rotation.z", [0.0, 2 * Double.pi], 16 + 4 * sin(seed), enabled: detailed)
-        loop(layers.wisps, "transform.rotation.z", [0.0, -2 * Double.pi], 8 + 2 * cos(seed), enabled: detailed)
+        loop(layers.activeRegions, "path", DropletGeometry.activeRegions, 7.3 + sin(seed), enabled: detailed)
+        loop(layers.wisps, "transform.rotation.z", [-0.16, 0.14, -0.07, 0.06, -0.16],
+             7.4 + cos(seed), enabled: detailed)
         let start = [CGPoint(x: 0.05, y: 0.85), CGPoint(x: 0.02, y: 0.4), CGPoint(x: 0.16, y: 0.72)]
         let end = [CGPoint(x: 0.95, y: 0.15), CGPoint(x: 0.84, y: 0.5), CGPoint(x: 1, y: 0.69)]
         loop(layers.color, "startPoint", start + [start[0]], 6.7 + sin(seed), enabled: detailed)
@@ -303,7 +302,8 @@ final class DropletRenderer {
         if key == "transform.scale", repeatFrom != nil {
             animation.keyTimes = [0, 0.42, 1]
             animation.timingFunctions = [ease, ease]
-        } else if key == "startPoint" || key == "endPoint" || key == "fillColor" {
+        } else if key == "startPoint" || key == "endPoint" || key == "fillColor"
+                    || (key == "transform.rotation.z" && values.count > 2) {
             animation.timingFunctions = Array(repeating: ease, count: values.count - 1)
         } else if key == "opacity" || key == "locations" || key == "transform.scale" {
             animation.timingFunction = ease

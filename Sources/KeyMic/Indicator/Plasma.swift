@@ -1,28 +1,28 @@
 import CoreGraphics
 import Foundation
 
-/// Two small, shared turbulence fields. CA rotates them in opposite directions
-/// under the moving paths. There is no texture generation on animation frames.
+/// Two small, shared turbulence fields. No texture generation on animation frames.
 @MainActor enum Plasma {
     static let surface = texture(size: 128) { x, y in
-        let u = (x + 1) * 3.6, v = (y + 1) * 3.6
+        let depth = sqrt(max(0, 1 - x * x - y * y))
+        let u = atan2(x, depth) * 4.3, v = asin(y) * 4.3
         let a = u + noise(u, v), b = v + noise(u + 13, v + 4)
-        let flow = 0.72 * noise(2 * a, 2 * b) + 0.28 * noise(5 * a, 5 * b)
-        let ridge = max(0, 1 - 4 * abs(flow - 0.48))
-        return (0.18 + 0.79 * ridge, 0.03 + 0.59 * ridge * ridge, 0.9)
+        let flow = 0.66 * noise(2 * a, 2 * b) + 0.34 * noise(5 * a, 5 * b)
+        let ridge = max(0, 1 - 5 * abs(flow - 0.48))
+        return (0.14 + 0.83 * ridge, 0.03 + 0.56 * ridge * ridge, 0.52 + 0.47 * ridge)
     }
 
     static let corona = texture(size: 192) { x, y in
         let radius = hypot(x, y)
         guard radius > 0.26, radius < 0.8 else { return (0, 0, 0) }
         // Stretch the noise radially. Distort it tangentially as hot gas rises.
-        let angle = atan2(y, x) + 0.28 * noise(x * 5, y * 5) + 0.35 * radius
-        let u = cos(angle) * 11, v = sin(angle) * 11
+        let angle = atan2(y, x) + 0.27 * noise(x * 5, y * 5) + 0.14 * noise(x * 11, y * 11) + 0.28 * radius
+        let u = cos(angle) * 13, v = sin(angle) * 13
         let plume = noise(u + radius * 2, v)
         let strand = noise(3 * u, 3 * v - radius * 6)
-        let heat = 0.66 * plume + 0.34 * strand
+        let heat = 0.61 * plume + 0.39 * strand
         let falloff = max(0, min(1, (0.41 + 0.39 * heat - radius) * 4.4))
-        return (0.21 + 0.79 * heat, 0.34 * heat, falloff * min(1, heat * 1.6))
+        return (0.13 + 0.87 * heat, 0.41 * heat, falloff * min(1, heat * 1.8))
     }
 
     private static func noise(_ x: Double, _ y: Double) -> Double {
