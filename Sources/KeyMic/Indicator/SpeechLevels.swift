@@ -31,6 +31,6 @@ struct SpeechReaction: Equatable {
 
     func isSpeaking(wasSpeaking: Bool) -> Bool {
         // Hysteresis keeps quiet gaps between syllables from toggling the refresh preference.
-        width > (wasSpeaking ? 1.09 : 1.2)
+        width > (wasSpeaking ? 1.13 : 1.2)
     }
 }

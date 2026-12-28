@@ -34,6 +34,7 @@ final class DropletRenderer {
             layers.wave.position.y = DropletGeometry.bounds.midY
             layers.corona.transform = CATransform3DMakeScale(reaction.flareScale, reaction.flareScale, 1)
             layers.halo.opacity = reaction.shine
+            layers.core.opacity = environment.reduceMotion ? 0.68 : 1
             layers.heart.opacity = 0
             layers.apply(environment)
             scheduleColors(blend: restarting)
@@ -66,11 +67,13 @@ final class DropletRenderer {
 
     func update(_ levels: SpeechLevels) {
         guard phase.recording else { return }
-        let next = SpeechReaction(levels)
+        let sample = SpeechReaction(levels)
+        let speaking = sample.isSpeaking(wasSpeaking: phase == .speaking)
+        let next = speaking ? sample : SpeechReaction(.silence)
         guard next != reaction else { return }
         transaction {
             let previous = phase
-            phase = next.isSpeaking(wasSpeaking: phase == .speaking) ? .speaking : .listening
+            phase = speaking ? .speaking : .listening
             if phase != previous { scheduleMotion() }
             let rising = next.width > reaction.width
             reaction = next
@@ -126,14 +129,23 @@ final class DropletRenderer {
 
     private func respond(attack: Bool = false) {
         let duration = attack ? 0.095 : 0.22
-        let moving = !environment.reduceMotion
+        if environment.reduceMotion {
+            layers.body.transform = CATransform3DIdentity
+            layers.wave.position.y = DropletGeometry.center.y
+            layers.corona.transform = CATransform3DMakeScale(0.95, 0.95, 1)
+            // The core remains visible with Reduce Transparency and Increase Contrast.
+            let brightness = min(1, 0.68 + Float(reaction.width - 1) * 0.45)
+            animate(layers.core, "opacity", to: brightness, duration: duration)
+            return
+        }
+        layers.core.opacity = 1
         let width = phase == .processing ? 0.94 : reaction.width
-        let stretch = moving ? CATransform3DMakeScale(width, reaction.height, 1) : CATransform3DIdentity
+        let stretch = CATransform3DMakeScale(width, reaction.height, 1)
         animate(layers.body, "transform", to: NSValue(caTransform3D: stretch), duration: duration)
-        let y = DropletGeometry.bounds.midY + (moving ? reaction.wave : 0)
+        let y = DropletGeometry.center.y + reaction.wave
         animate(layers.wave, "position.y", to: y, duration: duration)
         let extent = phase == .processing ? 0.84 : reaction.flareScale
-        animate(layers.corona, "transform.scale", to: moving ? extent : 0.95, duration: duration)
+        animate(layers.corona, "transform.scale", to: extent, duration: duration)
         animate(layers.halo, "opacity", to: reaction.shine, duration: duration)
     }
 
@@ -158,7 +170,7 @@ final class DropletRenderer {
         }
         animation.fromValue = from
         animation.toValue = value
-        animation.preferredFrameRateRange = environment.frameRate(adaptive: true)
+        animation.preferredFrameRateRange = environment.frameRate(adaptive: !environment.reduceMotion)
         layer.add(animation, forKey: key)
     }
 

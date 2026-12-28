@@ -209,3 +209,37 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
         #expect(stops.contains { $0 != stops.first })
     }
 }
+
+@MainActor @Test func backgroundNoiseDoesNotKeepRequesting120Hz() {
+    let droplet = DropletRenderer()
+    droplet.activate(in: DropletEnvironment(maximumFPS: 120))
+    defer { droplet.stop() }
+    droplet.update(SpeechLevels(rms: 0.003, low: 0.002, mid: 0.002, high: 0.001))
+    #expect(droplet.phase == .listening)
+    let audioAnimations = animations(droplet.root).compactMap { $0 as? CABasicAnimation }
+        .filter { $0.keyPath == "transform" || $0.keyPath == "position.y" }
+    #expect(audioAnimations.isEmpty)
+    droplet.update(speaking)
+    droplet.update(SpeechLevels(rms: 0.003, low: 0.002, mid: 0.002, high: 0.001))
+    #expect(droplet.phase == .listening)
+}
+
+@MainActor @Test func reducedMotionCanShowSpeechWithoutMovingOrRelyingOnTheHalo() {
+    let droplet = DropletRenderer()
+    droplet.activate(in: DropletEnvironment(reduceMotion: true, reduceTransparency: true))
+    defer { droplet.stop() }
+    droplet.update(speaking)
+    func visibleChildAnimations(_ layer: CALayer) -> [CAPropertyAnimation] {
+        var result = [CAPropertyAnimation]()
+        for child in layer.sublayers ?? [] where !child.isHidden {
+            for key in child.animationKeys() ?? [] {
+                if let animation = child.animation(forKey: key) as? CAPropertyAnimation { result.append(animation) }
+            }
+            result += visibleChildAnimations(child)
+        }
+        return result
+    }
+    let changes = visibleChildAnimations(droplet.root)
+    #expect(changes.contains { $0.keyPath == "opacity" })
+    #expect(!changes.contains { $0.keyPath?.hasPrefix("transform") == true || $0.keyPath == "position.y" })
+}
