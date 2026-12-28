@@ -1,5 +1,4 @@
 import AVFoundation
-import Accelerate
 import Foundation
 
 /// A tap can outlive stop(). The lock protects the converter and captured audio, and
@@ -13,29 +12,41 @@ final class SampleBuffer: @unchecked Sendable {
     private var pendingInput: AVAudioPCMBuffer?
     private var closed = false
     private var failure: SpeechError?
-    private var amplitude: Float = 0
+    private let analyzer: SpeechAnalyzer?
+    private var output: AVAudioPCMBuffer
+    private var levels = SpeechLevels.silence
 
-    init(format: AVAudioFormat) throws {
+    init(format: AVAudioFormat, analyze: Bool = true) throws {
         guard format.channelCount > 0, format.sampleRate > 0,
               let mono = AVAudioFormat(standardFormatWithSampleRate: Double(Recognizer.sampleRate), channels: 1),
-              let converter = AVAudioConverter(from: format, to: mono) else {
+              let converter = AVAudioConverter(from: format, to: mono),
+              let output = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 1056) else {
             throw SpeechError.audioUnavailable
         }
         converter.primeMethod = .none
         self.converter = converter
+        self.output = output
+        analyzer = analyze ? SpeechAnalyzer() : nil
     }
 
     func receive(_ buffer: AVAudioPCMBuffer) {
         lock.withLock {
             guard !closed, failure == nil, samples.count < Self.limit, buffer.frameLength > 0 else { return }
-            let format = converter.outputFormat
-            let frames = ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate)
-            guard buffer.format == converter.inputFormat,
-                  let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames) + 32)
-            else {
+            guard buffer.format == converter.inputFormat else {
                 failure = .audioConversion
                 return
             }
+            let format = converter.outputFormat
+            let frames = ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate)
+            let capacity = AVAudioFrameCount(frames) + 32
+            if output.frameCapacity < capacity {
+                guard let larger = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
+                    failure = .audioConversion
+                    return
+                }
+                output = larger
+            }
+            output.frameLength = 0
             // convert() synchronously requests an input buffer, possibly more than once.
             pendingInput = buffer
             defer { pendingInput = nil }
@@ -50,13 +61,13 @@ final class SampleBuffer: @unchecked Sendable {
             }
             let count = min(Int(output.frameLength), Self.limit - samples.count)
             guard count > 0 else { return }
-            vDSP_rmsqv(data, 1, &amplitude, vDSP_Length(count))
             samples.append(contentsOf: UnsafeBufferPointer(start: data, count: count))
+            if let analyzer { levels = analyzer.measure(samples, newCount: count) }
         }
     }
 
-    var meter: (rms: Float, frames: Int, failed: Bool) {
-        lock.withLock { (amplitude, samples.count, failure != nil) }
+    var meter: (levels: SpeechLevels, frames: Int, failed: Bool) {
+        lock.withLock { (levels, samples.count, failure != nil) }
     }
 
     func finish() throws -> [Float] {
@@ -73,7 +84,7 @@ final class SampleBuffer: @unchecked Sendable {
         guard Double(file.length) <= file.processingFormat.sampleRate * Double(limitSeconds) else {
             throw SpeechError.fileTooLong
         }
-        let accumulator = try SampleBuffer(format: file.processingFormat)
+        let accumulator = try SampleBuffer(format: file.processingFormat, analyze: false)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096) else {
             throw SpeechError.audioConversion
         }

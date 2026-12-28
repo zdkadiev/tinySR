@@ -156,7 +156,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             finishRecording()
             return
         }
-        indicator.update(rms: state.rms, seconds: Int(elapsed))
+        indicator.update(rms: state.levels.rms, seconds: Int(elapsed))
     }
 
     private func finishRecording() {
