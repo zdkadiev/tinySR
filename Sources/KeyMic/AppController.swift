@@ -4,11 +4,11 @@ import AVFoundation
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private struct Recording {
-        let target: InsertionTarget
-        let microphone: Microphone
-        let start = ProcessInfo.processInfo.systemUptime
+        let id = UUID()
+        var target: InsertionTarget?
     }
 
+    private let capture = AudioCapture()
     private let settings = Preferences()
     private let shortcut = GlobalShortcut()
     private let popover = NSPopover()
@@ -120,76 +120,81 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined { panel.allowMicrophone() }
             return
         }
-        let target = InsertionTarget()
-        guard !target.isSecure else {
-            indicator.show("Secure input is active", symbol: "lock.fill", color: .systemOrange)
-            return
-        }
-        do {
-            let microphone = try Microphone()
-            recording = Recording(target: target, microphone: microphone)
-            setIcon("record.circle.fill", title: "Recording · Click to discard")
-            indicator.onCancel = { [weak self] in self?.cancelRecording() }
-            indicator.recording()
-            meter = Task { [weak self] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-                    self?.updateMeter()
-                }
-            }
-        } catch {
-            displayError(error)
-        }
-    }
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        let session = Recording()
+        recording = session
+        setIcon("record.circle.fill", title: "Recording · Click to discard")
+        indicator.onCancel = { [weak self] in self?.cancelRecording() }
+        indicator.recording()
 
-    private func updateMeter() {
-        guard let recording else { return }
-        let elapsed = ProcessInfo.processInfo.systemUptime - recording.start
-        let state = recording.microphone.buffer.meter
-        guard recording.microphone.running, !state.failed, elapsed < 2 || state.frames > 0 else {
-            discard()
-            displayError(state.failed ? SpeechError.audioConversion : SpeechError.audioUnavailable)
-            return
+        // Count startup as recording for the shortcut gate. A release or
+        // discard while AX or Core Audio is busy cancels this exact session.
+        meter = Task {
+            let target = await InsertionTarget(pid: pid)
+            guard !Task.isCancelled else { return }
+            guard !target.isSecure else {
+                discard()
+                indicator.show("Secure input is active", symbol: "lock.fill", color: .systemOrange)
+                return
+            }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                cancelRecording()
+                return
+            }
+            do {
+                try await capture.start(session.id)
+                try Task.checkCancellation()
+                recording?.target = target
+                let start = ProcessInfo.processInfo.systemUptime
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .milliseconds(50))
+                    let state = try await capture.status(session.id)
+                    try Task.checkCancellation()
+                    let elapsed = ProcessInfo.processInfo.systemUptime - start
+                    guard elapsed < 2 || state.frames > 0 else { throw SpeechError.audioUnavailable }
+                    if elapsed >= Double(SampleBuffer.limitSeconds)
+                        || state.frames >= Recognizer.sampleRate * SampleBuffer.limitSeconds {
+                        finishRecording()
+                        return
+                    }
+                    indicator.update(state.levels, seconds: Int(elapsed))
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                discard()
+                displayError(error)
+            }
         }
-        if elapsed >= Double(SampleBuffer.limitSeconds)
-            || state.frames >= Recognizer.sampleRate * SampleBuffer.limitSeconds {
-            finishRecording()
-            return
-        }
-        indicator.update(state.levels, seconds: Int(elapsed))
     }
 
     private func finishRecording() {
         guard let active = recording else { return }
-        meter?.cancel()
-        recording = nil
-        do {
-            let samples = try active.microphone.stop()
-            guard samples.count >= Recognizer.sampleRate / 5 else {
-                indicator.cancel()
-                restoreIcon()
-                return
-            }
-            setIcon("ellipsis.circle", title: "Transcribing on this Mac")
-            indicator.processing()
-            transcribe(samples, for: active.target)
-        } catch {
-            displayError(error)
+        guard let target = active.target else {
+            cancelRecording()
+            return
         }
-    }
-
-    private func transcribe(_ samples: [Float], for target: InsertionTarget) {
+        meter?.cancel()
+        meter = nil
+        recording = nil
+        setIcon("ellipsis.circle", title: "Transcribing on this Mac")
+        indicator.processing()
         let language = settings.language
         let models = Bundle.main.resourceURL!.appendingPathComponent("Models")
-        let job = Task.detached(priority: .userInitiated) {
-            try Recognizer(models: models).transcribe(samples, language: language)
-        }
         processing = Task {
             defer {
                 processing = nil
                 restoreIcon()
             }
             do {
+                let samples = try await capture.stop(active.id)
+                try Task.checkCancellation()
+                guard samples.count >= Recognizer.sampleRate / 5 else {
+                    indicator.cancel()
+                    return
+                }
+                let job = Task.detached(priority: .userInitiated) {
+                    try Recognizer(models: models).transcribe(samples, language: language)
+                }
                 let result = try await withTaskCancellationHandler {
                     try await job.value
                 } onCancel: { job.cancel() }
@@ -205,10 +210,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 case .focusChanged, .unavailable:
                     indicator.show("Use Copy last text in KeyMic", symbol: "text.cursor", duration: .seconds(4))
                 }
-            } catch is CancellationError {
-                indicator.hide()
             } catch {
-                displayError(error)
+                if !Task.isCancelled { displayError(error) }
             }
         }
     }
@@ -243,7 +246,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func discard() {
         meter?.cancel()
-        _ = try? recording?.microphone.stop()
+        meter = nil
+        if let id = recording?.id {
+            Task { _ = try? await capture.stop(id) }
+        }
         recording = nil
         restoreIcon()
     }

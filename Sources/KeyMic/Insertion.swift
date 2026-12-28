@@ -2,26 +2,33 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
-/// A snapshot of focus, never the existing contents of an input field.
-@MainActor
-struct InsertionTarget {
-    enum Outcome: Equatable {
+/// AX messages may block for the target application's response. Keep all
+/// AXUIElement references and calls on this executor, including focus checks.
+@globalActor
+actor AccessibilityWork {
+    static let shared = AccessibilityWork()
+}
+
+@AccessibilityWork
+final class InsertionTarget {
+    enum Outcome: Equatable, Sendable {
         case inserted, pasted, copied, focusChanged, unavailable
     }
 
-    private let pid: pid_t
+    nonisolated private let pid: pid_t
     private let window: AXUIElement?
     private let field: AXUIElement?
-    private let trusted: Bool
-    let isSecure: Bool
+    nonisolated private let trusted: Bool
+    nonisolated let isSecure: Bool
 
-    init() {
-        pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+    init(pid: pid_t) {
+        self.pid = pid
         trusted = AXIsProcessTrusted()
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.15)
         window = trusted ? Self.element(app, kAXFocusedWindowAttribute) : nil
         field = trusted ? Self.element(app, kAXFocusedUIElementAttribute) : nil
+        if let field { AXUIElementSetMessagingTimeout(field, 0.15) }
         let role = field.flatMap { Self.attribute($0, kAXSubroleAttribute) as? String }
         isSecure = IsSecureEventInputEnabled() || role == kAXSecureTextFieldSubrole
     }
@@ -40,25 +47,38 @@ struct InsertionTarget {
     }
 
     private func stillFocused() -> Bool {
-        let now = InsertionTarget()
-        return !now.isSecure && now.trusted && pid > 0 && pid != ProcessInfo.processInfo.processIdentifier
-            && now.pid == pid && now.window == window && now.field == field
+        guard !Task.isCancelled, pid > 0, pid != ProcessInfo.processInfo.processIdentifier,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        let now = InsertionTarget(pid: pid)
+        return !now.isSecure && now.trusted && now.window == window && now.field == field
+            && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
 
-    func deliver(_ text: String) async -> Outcome {
-        guard !text.isEmpty, !isSecure else { return .unavailable }
-        guard trusted else { return Clipboard.copy(text) ? .copied : .unavailable }
+    /// A nil result means this editor needs the paste fallback.
+    private func insert(_ text: String) -> Outcome? {
         guard stillFocused() else { return .focusChanged }
 
         // Native editors that implement this attribute need no pasteboard at all.
         if let field {
             var writable = DarwinBoolean(false)
             let attribute = kAXSelectedTextAttribute as CFString
-            if AXUIElementIsAttributeSettable(field, attribute, &writable) == .success, writable.boolValue,
-               AXUIElementSetAttributeValue(field, attribute, text as CFString) == .success {
-                return .inserted
+            if AXUIElementIsAttributeSettable(field, attribute, &writable) == .success, writable.boolValue {
+                guard !Task.isCancelled, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                      !IsSecureEventInputEnabled() else { return .focusChanged }
+                if AXUIElementSetAttributeValue(field, attribute, text as CFString) == .success {
+                    return .inserted
+                }
             }
         }
+        return nil
+    }
+
+    @MainActor
+    func deliver(_ text: String, using board: NSPasteboard = .general) async -> Outcome {
+        guard !Task.isCancelled, !text.isEmpty, !isSecure else { return .unavailable }
+        guard trusted else { return Clipboard.copy(text, to: board) ? .copied : .unavailable }
+        if let outcome = await insert(text) { return outcome }
+        guard !Task.isCancelled else { return .unavailable }
 
         // Terminals and web editors often support paste but no writable selection.
         guard let source = CGEventSource(stateID: .privateState),
@@ -66,9 +86,11 @@ struct InsertionTarget {
               let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
         else { return .unavailable }
 
-        let board = NSPasteboard.general
+        let before = board.changeCount
         let snapshot = Clipboard.snapshotIfAllowed(board)
-        guard !Task.isCancelled, stillFocused() else { return .focusChanged }
+        guard await stillFocused(), !Task.isCancelled, board.changeCount == before,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              !IsSecureEventInputEnabled() else { return .focusChanged }
         guard Clipboard.copy(text, to: board) else { return .unavailable }
         let generation = board.changeCount
         down.flags = .maskCommand

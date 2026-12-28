@@ -97,8 +97,49 @@ final class SampleBuffer: @unchecked Sendable {
     }
 }
 
-@MainActor
-final class Microphone {
+protocol RecordingInput: AnyObject {
+    var buffer: SampleBuffer { get }
+    var running: Bool { get }
+    func stop() throws -> [Float]
+}
+
+/// Serialize device lifetime off the UI thread. A delayed cleanup from a
+/// cancelled activation must never tear down the next activation's tap.
+actor AudioCapture {
+    private let open: @Sendable () throws -> any RecordingInput
+    private var active: (id: UUID, input: any RecordingInput)?
+
+    init(open: @escaping @Sendable () throws -> any RecordingInput = { try Microphone() }) {
+        self.open = open
+    }
+
+    func start(_ id: UUID) throws {
+        try Task.checkCancellation()
+        if let active { _ = try? stop(active.id) }
+        try Task.checkCancellation()
+        active = (id, try open())
+        if Task.isCancelled {
+            _ = try? stop(id)
+            throw CancellationError()
+        }
+    }
+
+    func status(_ id: UUID) throws -> (levels: SpeechLevels, frames: Int) {
+        guard let active, active.id == id else { throw CancellationError() }
+        let meter = active.input.buffer.meter
+        guard !meter.failed else { throw SpeechError.audioConversion }
+        guard active.input.running else { throw SpeechError.audioUnavailable }
+        return (meter.levels, meter.frames)
+    }
+
+    func stop(_ id: UUID) throws -> [Float] {
+        guard let current = active, current.id == id else { return [] }
+        active = nil
+        return try current.input.stop()
+    }
+}
+
+private final class Microphone: RecordingInput {
     private let engine = AVAudioEngine()
     let buffer: SampleBuffer
     private var active = false
@@ -119,8 +160,8 @@ final class Microphone {
         }
     }
 
-    // Build the block outside MainActor. Core Audio invokes it on an audio thread.
-    private nonisolated static func tap(_ buffer: SampleBuffer) -> AVAudioNodeTapBlock {
+    // Core Audio invokes this closure on an audio thread.
+    private static func tap(_ buffer: SampleBuffer) -> AVAudioNodeTapBlock {
         { pcm, _ in buffer.receive(pcm) }
     }
 
