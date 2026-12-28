@@ -156,7 +156,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             finishRecording()
             return
         }
-        indicator.update(rms: state.levels.rms, seconds: Int(elapsed))
+        indicator.update(state.levels, seconds: Int(elapsed))
     }
 
     private func finishRecording() {
@@ -166,12 +166,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         do {
             let samples = try active.microphone.stop()
             guard samples.count >= Recognizer.sampleRate / 5 else {
-                indicator.hide()
+                indicator.cancel()
                 restoreIcon()
                 return
             }
             setIcon("ellipsis.circle", title: "Transcribing on this Mac")
-            indicator.show("Transcribing…", symbol: "waveform", duration: nil)
+            indicator.processing()
             transcribe(samples, for: active.target)
         } catch {
             displayError(error)
@@ -199,9 +199,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 try Task.checkCancellation()
                 switch outcome {
                 case .inserted, .pasted:
-                    indicator.hide()
+                    indicator.success(sound: settings.completionSound)
                 case .copied:
-                    indicator.show("Copied · Press ⌘V to paste", symbol: "doc.on.doc")
+                    indicator.success(sound: settings.completionSound, copied: true)
                 case .focusChanged, .unavailable:
                     indicator.show("Use Copy last text in KeyMic", symbol: "text.cursor", duration: .seconds(4))
                 }
@@ -250,7 +250,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func cancelRecording() {
         discard()
-        indicator.show("Discarded", symbol: "xmark", duration: .seconds(1))
+        indicator.cancel()
     }
 
     @objc private func suspend() {

@@ -58,7 +58,7 @@ enum DropletPalette {
     ]
 
     static func colors(in environment: DropletEnvironment, seed: Double, time: Double) -> [CGColor] {
-        let local = (environment.hour + time / 3600).truncatingRemainder(dividingBy: 24)
+        let local = environment.hour.truncatingRemainder(dividingBy: 24)
         let hour = local < anchors[0].hour ? local + 24 : local
         let index = anchors.lastIndex { $0.hour <= hour } ?? 0
         let current = anchors[index], next = anchors[(index + 1) % anchors.count]

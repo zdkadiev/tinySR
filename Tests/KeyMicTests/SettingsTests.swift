@@ -94,3 +94,15 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     #expect(settings.shortcut.display == "⌃⌥ X")
     #expect(registered.count == 3)
 }
+
+@MainActor @Test func completionSoundRequiresAnOptInAndPersists() {
+    let (name, store) = temporaryPreferences()
+    defer { store.removePersistentDomain(forName: name) }
+    let settings = Preferences(store: store)
+    #expect(!settings.completionSound)
+    settings.completionSound = true
+    let restored = Preferences(store: store)
+    #expect(restored.completionSound)
+    restored.completionSound = false
+    #expect(!Preferences(store: store).completionSound)
+}
