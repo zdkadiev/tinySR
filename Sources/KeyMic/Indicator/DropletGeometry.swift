@@ -1,43 +1,81 @@
 import CoreGraphics
 import Foundation
 
-/// All frames have identical Bézier topology so Core Animation can interpolate
-/// paths. The mask and rim share one immutable set across every activation.
+/// Reuse immutable closed cycles with identical Bézier topology. Only the
+/// compositor interpolates the paths, even during long runs of silence.
 @MainActor enum DropletGeometry {
-    static let bounds = CGRect(x: 0, y: 0, width: 64, height: 44)
+    static let bounds = CGRect(x: 0, y: 0, width: 96, height: 96)
+    static let center = CGPoint(x: bounds.midX, y: bounds.midY)
+    static let disk = bounds.insetBy(dx: 29, dy: 29)
+
+    private static func polar(_ angle: Double, _ radius: Double, tangent: Double = 0) -> CGPoint {
+        CGPoint(x: center.x + radius * cos(angle) - tangent * sin(angle),
+                y: center.y + radius * sin(angle) + tangent * cos(angle))
+    }
 
     static let contours = cycle { phase in
-        let swell = sin(phase)
-        let tilt = sin(phase * 2 + 0.8)
-        let crest = cos(phase + 0.6)
-        let top = CGPoint(x: 29 + 4 * tilt, y: 39 + 1.4 * swell)
-        let right = CGPoint(x: 58 - 1.3 * swell, y: 21 + 2.3 * crest)
-        let bottom = CGPoint(x: 33 - 2 * crest, y: 5 - 0.7 * swell)
-        let left = CGPoint(x: 6 + 0.8 * swell, y: 22 - 1.3 * tilt)
-
         let path = CGMutablePath()
-        path.move(to: top)
-        path.addCurve(to: right, control1: CGPoint(x: top.x + 14, y: top.y),
-                      control2: CGPoint(x: right.x, y: right.y + 8 + tilt))
-        path.addCurve(to: bottom, control1: CGPoint(x: right.x, y: right.y - 11),
-                      control2: CGPoint(x: bottom.x + 16, y: bottom.y))
-        path.addCurve(to: left, control1: CGPoint(x: bottom.x - 16, y: bottom.y),
-                      control2: CGPoint(x: left.x, y: left.y - 9 - crest))
-        path.addCurve(to: top, control1: CGPoint(x: left.x, y: left.y + 10),
-                      control2: CGPoint(x: top.x - 12, y: top.y))
+        func radius(_ a: Double) -> Double {
+            18.8 + 0.7 * sin(phase) + 0.6 * sin(3 * a + phase) + 0.38 * cos(5 * a - 2 * phase)
+        }
+        let step = Double.pi / 6
+        path.move(to: polar(0, radius(0)))
+        for index in 0..<12 {
+            let a = Double(index) * step, b = a + step
+            path.addCurve(to: polar(b, radius(b)), control1: polar(a, radius(a), tangent: 3.3),
+                          control2: polar(b, radius(b), tangent: -3.3))
+        }
         path.closeSubpath()
         return path
     }
 
-    static let waves = cycle { phase in
-        let rise = 6 * sin(phase), fall = 5 * cos(phase)
+    /// Skew the tip and the two shoulders separately. Neighboring tongues
+    /// share a traveling swell, but have different lifetimes and curl.
+    static let flames = cycle { phase in
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: -3, y: 23 + fall))
-        path.addCurve(to: CGPoint(x: 67, y: 20 + rise),
-                      control1: CGPoint(x: 23 + rise, y: 3 - fall),
-                      control2: CGPoint(x: 38 + fall, y: 38 + rise))
-        path.addLine(to: CGPoint(x: 67, y: -12))
-        path.addLine(to: CGPoint(x: -3, y: -12))
+        for index in 0..<42 {
+            let i = Double(index)
+            let a = i * .pi / 21 + 0.033 * sin(i * 19 + phase)
+            let crest = 0.5 + 0.5 * sin(i * 7.7 - 2 * phase + sin(phase + i))
+            let reach = 21.5 + 8.5 * crest * crest + 2.0 * sin(5 * a + phase)
+            let curl = 0.15 * sin(4 * a + phase) + 0.09 * cos(2 * phase - i)
+            let width = 0.14 + 0.04 * cos(i + phase)
+            path.move(to: polar(a - width, 14))
+            path.addCurve(to: polar(a + curl, reach), control1: polar(a - width, 23),
+                          control2: polar(a - curl * 0.45, reach - 3))
+            path.addCurve(to: polar(a + width, 14), control1: polar(a + 0.05, reach - 4),
+                          control2: polar(a + width, 22 + 2 * crest))
+            path.closeSubpath()
+        }
+        return path
+    }
+
+    /// Thin magnetic arcs emerging from the limb and folding back into it.
+    static let prominences = cycle { phase in
+        let path = CGMutablePath()
+        for index in 0..<9 {
+            let i = Double(index)
+            let a = i * 2 * .pi / 9 + 0.12 * sin(phase + i * 5)
+            let span = 0.21 + 0.13 * cos(i + phase)
+            let reach = 33 + 6 * sin(2 * phase - i * 2.6)
+            let wind = 0.26 * cos(phase + 2 * i)
+            path.move(to: polar(a - span, 17))
+            path.addCurve(to: polar(a + span, 17), control1: polar(a - 0.12 + wind, reach),
+                          control2: polar(a + span + wind, reach - 2))
+        }
+        return path
+    }
+
+    static let waves = cycle { phase in
+        let rise = 7 * sin(phase), fall = 6 * cos(phase)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 22, y: 51 + fall))
+        path.addCurve(to: CGPoint(x: 74, y: 45 + rise),
+                      control1: CGPoint(x: 41 + rise, y: 28 - fall),
+                      control2: CGPoint(x: 54 + fall, y: 69 + rise))
+        path.addCurve(to: CGPoint(x: 22, y: 51 + fall),
+                      control1: CGPoint(x: 53 + fall, y: 58 + rise),
+                      control2: CGPoint(x: 43 + rise, y: 37 - fall))
         path.closeSubpath()
         return path
     }

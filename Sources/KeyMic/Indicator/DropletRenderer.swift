@@ -32,7 +32,8 @@ final class DropletRenderer {
             root.transform = CATransform3DMakeScale(0.25, 0.25, 1)
             layers.body.transform = CATransform3DIdentity
             layers.wave.position.y = DropletGeometry.bounds.midY
-            layers.glint.opacity = reaction.shine
+            layers.corona.transform = CATransform3DMakeScale(reaction.flareScale, reaction.flareScale, 1)
+            layers.halo.opacity = reaction.shine
             layers.heart.opacity = 0
             layers.apply(environment)
             scheduleColors(blend: restarting)
@@ -126,12 +127,14 @@ final class DropletRenderer {
     private func respond(attack: Bool = false) {
         let duration = attack ? 0.095 : 0.22
         let moving = !environment.reduceMotion
-        let width = phase == .processing ? 0.72 : reaction.width
+        let width = phase == .processing ? 0.94 : reaction.width
         let stretch = moving ? CATransform3DMakeScale(width, reaction.height, 1) : CATransform3DIdentity
         animate(layers.body, "transform", to: NSValue(caTransform3D: stretch), duration: duration)
         let y = DropletGeometry.bounds.midY + (moving ? reaction.wave : 0)
         animate(layers.wave, "position.y", to: y, duration: duration)
-        animate(layers.glint, "opacity", to: reaction.shine, duration: duration)
+        let extent = phase == .processing ? 0.84 : reaction.flareScale
+        animate(layers.corona, "transform.scale", to: moving ? extent : 0.95, duration: duration)
+        animate(layers.halo, "opacity", to: reaction.shine, duration: duration)
     }
 
     /// The compositor interpolates between measurements. Always retarget from
@@ -163,20 +166,28 @@ final class DropletRenderer {
     /// join the current palette without resetting any of the motion clocks.
     private func scheduleColors(blend: Bool) {
         let elapsed = CACurrentMediaTime() - start
-        let previous = layers.color.presentation()?.colors ?? layers.color.colors
         let count = environment.reduceMotion ? 1 : (environment.lowPower ? 8 : 16)
         let duration = environment.reduceMotion ? 0.6 : 24.0
-        var frames = (0...count).map { index in
+        let frames = (0...count).map { index in
             let offset = duration * Double(index) / Double(count)
             var frame = environment
             frame.hour += offset / 3600
-            return DropletPalette.colors(in: frame, seed: seed, time: elapsed + offset) as [Any]
+            return DropletPalette.colors(in: frame, seed: seed, time: elapsed + offset)
         }
-        if blend, let previous { frames[0] = previous }
-        layers.color.colors = frames.last
-        if !environment.reduceMotion || blend {
-            sequence(layers.color, "colors", frames, duration, adaptive: false)
+        func tint(_ layer: CAGradientLayer, _ colors: [[CGColor]]) {
+            var values = colors
+            if blend, let previous = (layer.presentation()?.colors ?? layer.colors) as? [CGColor] {
+                values[0] = previous
+            }
+            layer.colors = colors.last
+            if !environment.reduceMotion || blend {
+                sequence(layer, "colors", values, duration, adaptive: false)
+            }
         }
+        tint(layers.color, frames)
+        tint(layers.halo, frames.map {
+            [$0[0], $0[1], $0[2].copy(alpha: 0.68)!, $0[0].copy(alpha: 0.13)!, $0[0].copy(alpha: 0)!]
+        })
     }
 
     private func scheduleMotion() {
@@ -189,7 +200,11 @@ final class DropletRenderer {
             loop(edge, "path", DropletGeometry.contours, breath, enabled: moving)
         }
         loop(layers.wave, "path", DropletGeometry.waves, 2.9 + 0.34 * cos(seed), enabled: moving)
-        loop(layers.undertow, "path", DropletGeometry.waves, 4.9 + 0.44 * sin(seed), enabled: detailed)
+        loop(layers.flames, "path", DropletGeometry.flames, 2.4 + 0.32 * sin(seed), enabled: moving)
+        loop(layers.sparks, "path", DropletGeometry.flames, 1.78 + 0.26 * cos(seed), enabled: detailed)
+        loop(layers.arcs, "path", DropletGeometry.prominences, 4.3 + 0.56 * cos(seed), enabled: detailed)
+        loop(layers.surface, "transform.rotation.z", [0.0, 2 * Double.pi], 16 + 4 * sin(seed), enabled: detailed)
+        loop(layers.wisps, "transform.rotation.z", [0.0, -2 * Double.pi], 12 + 3 * cos(seed), enabled: detailed)
         let start = [CGPoint(x: 0.05, y: 0.85), CGPoint(x: 0.02, y: 0.4), CGPoint(x: 0.16, y: 0.72)]
         let end = [CGPoint(x: 0.95, y: 0.15), CGPoint(x: 0.84, y: 0.5), CGPoint(x: 1, y: 0.69)]
         loop(layers.color, "startPoint", start + [start[0]], 6.7 + sin(seed), enabled: detailed)
@@ -207,7 +222,7 @@ final class DropletRenderer {
             layer.removeAnimation(forKey: key)
             return
         }
-        sequence(layer, key, values, duration, repeatFrom: origin ?? start, adaptive: phase == .speaking)
+        sequence(layer, key, values, duration, repeatFrom: origin ?? (start - seed), adaptive: phase == .speaking)
     }
 
     private func sequence(_ layer: CALayer, _ key: String, _ values: [Any], _ duration: Double,

@@ -12,36 +12,43 @@ private final class CancelButton: NSButton {
 
 @MainActor
 private final class DropletView: NSView {
+    static let size = NSSize(width: 218, height: 108)
     let renderer = DropletRenderer()
     let elapsed = NSTextField(labelWithString: "0:00")
     let cancel = CancelButton()
     private let controls = NSView()
+    private let badges = CAShapeLayer()
     var onEnvironmentChange: (() -> Void)?
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 218, height: 66))
+        super.init(frame: NSRect(origin: .zero, size: Self.size))
         wantsLayer = true
-        controls.frame = bounds.insetBy(dx: 4, dy: 16)
+        controls.frame = bounds.insetBy(dx: 4, dy: (bounds.height - 34) / 2)
         controls.wantsLayer = true
-        controls.layer?.cornerRadius = 17
-        controls.layer?.borderWidth = 0.5
+        let path = CGMutablePath()
+        path.addRoundedRect(in: CGRect(x: 0, y: 3, width: 50, height: 28), cornerWidth: 14, cornerHeight: 14)
+        path.addEllipse(in: CGRect(x: 178, y: 3, width: 28, height: 28))
+        badges.frame = controls.bounds
+        badges.path = path
+        badges.lineWidth = 0.5
+        controls.layer?.addSublayer(badges)
         controls.isHidden = true
         addSubview(controls)
 
-        elapsed.frame = NSRect(x: 6, y: 8, width: 43, height: 18)
+        elapsed.frame = NSRect(x: 3, y: 8, width: 44, height: 18)
         elapsed.alignment = .center
         elapsed.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         controls.addSubview(elapsed)
-        cancel.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Cancel recording")
+        cancel.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Cancel recording")
         cancel.setAccessibilityLabel("Cancel recording")
         cancel.isBordered = false
         cancel.refusesFirstResponder = true
         cancel.toolTip = "Discard recording"
-        cancel.frame = NSRect(x: 173, y: 4, width: 26, height: 26)
+        cancel.frame = NSRect(x: 178, y: 3, width: 28, height: 28)
         controls.addSubview(cancel)
 
         renderer.root.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        renderer.root.zPosition = 1
+        controls.layer?.zPosition = 1
         layer?.addSublayer(renderer.root)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
                                        owner: self, userInfo: nil))
@@ -54,8 +61,11 @@ private final class DropletView: NSView {
         let background: NSColor = environment.dark ? .black : .white
         let text: NSColor = environment.dark ? .white : .black
         let solid = environment.increaseContrast || environment.reduceTransparency
-        controls.layer?.backgroundColor = background.withAlphaComponent(solid ? 1 : 0.88).cgColor
-        controls.layer?.borderColor = text.withAlphaComponent(environment.increaseContrast ? 1 : 0.18).cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        badges.fillColor = background.withAlphaComponent(solid ? 1 : 0.9).cgColor
+        badges.strokeColor = text.withAlphaComponent(environment.increaseContrast ? 1 : 0.18).cgColor
+        CATransaction.commit()
         elapsed.textColor = text
         cancel.contentTintColor = text
     }
@@ -73,6 +83,7 @@ private final class DropletView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        badges.contentsScale = window?.backingScaleFactor ?? 1
         renderer.setScale(window?.backingScaleFactor ?? 1)
     }
 }
@@ -135,7 +146,7 @@ final class Indicator {
         surface.elapsed.stringValue = "0:00"
         panel.ignoresMouseEvents = false
         panel.setAccessibilityLabel("Recording")
-        position(surface, size: NSSize(width: 218, height: 66))
+        position(surface, size: DropletView.size)
         let environment = currentEnvironment()
         surface.apply(environment)
         renderer.setScale(panel.backingScaleFactor)

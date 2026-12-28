@@ -14,6 +14,7 @@ struct SpeechReaction: Equatable {
     let width: CGFloat
     let height: CGFloat
     let wave: CGFloat
+    let flareScale: CGFloat
     let shine: Float
 
     init(_ levels: SpeechLevels) {
@@ -21,10 +22,11 @@ struct SpeechReaction: Equatable {
             guard amplitude.isFinite, amplitude > 0 else { return 0 }
             return CGFloat(min(1, max(0, (20 * log10(amplitude) + 56) / 43)))
         }
-        width = 1 + 1.05 * intensity(levels.rms)
+        width = 1 + 0.78 * intensity(levels.rms)
         height = 1 + 0.13 * intensity(levels.low)
         wave = 7 * intensity(levels.mid)
-        shine = 0.42 + 0.58 * Float(intensity(levels.high))
+        flareScale = 0.95 + 0.25 * intensity(levels.mid)
+        shine = 0.53 + 0.47 * Float(intensity(levels.high))
     }
 
     func isSpeaking(wasSpeaking: Bool) -> Bool {

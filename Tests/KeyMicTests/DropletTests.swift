@@ -101,6 +101,39 @@ private func rgb(_ color: CGColor) -> [CGFloat] {
     }
     for contour in DropletGeometry.contours {
         #expect(DropletGeometry.bounds.contains(contour.boundingBoxOfPath))
-        #expect(contour.contains(CGPoint(x: 32, y: 22)))
+        #expect(contour.contains(CGPoint(x: DropletGeometry.bounds.midX, y: DropletGeometry.bounds.midY)))
     }
+}
+
+@MainActor @Test func solarFlaresCurlOutsideTheDiskAndRetractWithoutLeavingTheCanvas() throws {
+    let center = CGPoint(x: DropletGeometry.bounds.midX, y: DropletGeometry.bounds.midY)
+    let disk = try #require(DropletGeometry.contours.first).boundingBoxOfPath
+    #expect(abs(disk.width - disk.height) < disk.height * 0.15)
+    for cycle in [DropletGeometry.flames, DropletGeometry.prominences] {
+        let start = try #require(cycle.first)
+        #expect(start == cycle.last)
+        #expect(cycle.contains { $0 != start })
+        var topology = [CGPathElementType]()
+        for frame in cycle {
+            var commands = [CGPathElementType]()
+            frame.applyWithBlock { commands.append($0.pointee.type) }
+            if topology.isEmpty { topology = commands }
+            #expect(commands == topology)
+            #expect(commands.contains(.addCurveToPoint))
+            #expect(DropletGeometry.bounds.contains(frame.boundingBoxOfPath))
+            #expect(frame.boundingBoxOfPath.width > disk.width + 5)
+            #expect(frame.boundingBoxOfPath.height > disk.height + 5)
+        }
+    }
+    #expect(DropletGeometry.contours.allSatisfy { $0.contains(center) })
+}
+
+@Test func voiceEnergizesTheCoronaIndependentlyOfOverallStretch() {
+    let quiet = SpeechReaction(.silence)
+    let low = SpeechReaction(SpeechLevels(rms: 0.1, low: 0.1, mid: 0, high: 0))
+    let voiced = SpeechReaction(SpeechLevels(rms: 0.1, low: 0, mid: 0.1, high: 0.08))
+    #expect(quiet.flareScale < voiced.flareScale)
+    #expect(low.width == voiced.width)
+    #expect(low.shine < voiced.shine)
+    #expect(low.flareScale < voiced.flareScale)
 }
