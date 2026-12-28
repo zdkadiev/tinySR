@@ -13,16 +13,16 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     let (name, store) = temporaryPreferences()
     defer { store.removePersistentDomain(forName: name) }
     let settings = Preferences(store: store)
-    #expect(settings.mode == .hold)
+    #expect(settings.mode == .toggle)
     #expect(settings.liveTyping)
     settings.liveTyping = false
     #expect(settings.shortcut == .initial)
     #expect(settings.language == .automatic)
-    settings.mode = .toggle
+    settings.mode = .hold
     settings.language = .russian
     settings.shortcut = Shortcut(code: UInt16(kVK_F17), modifiers: 0, key: "F17")
     let next = Preferences(store: store)
-    #expect(next.mode == .toggle)
+    #expect(next.mode == .hold)
     #expect(!next.liveTyping)
     #expect(next.language == .russian)
     #expect(next.shortcut == settings.shortcut)
@@ -96,4 +96,16 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     try key(kVK_ANSI_X, modifiers: [.control, .option])
     #expect(settings.shortcut.display == "⌃⌥ X")
     #expect(registered.count == 3)
+}
+
+@MainActor @Test func completionSoundRequiresAnOptInAndPersists() {
+    let (name, store) = temporaryPreferences()
+    defer { store.removePersistentDomain(forName: name) }
+    let settings = Preferences(store: store)
+    #expect(!settings.completionSound)
+    settings.completionSound = true
+    let restored = Preferences(store: store)
+    #expect(restored.completionSound)
+    restored.completionSound = false
+    #expect(!Preferences(store: store).completionSound)
 }

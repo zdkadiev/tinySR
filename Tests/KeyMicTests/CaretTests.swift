@@ -52,7 +52,7 @@ private func draft(_ text: String) -> LiveText {
 @MainActor @Test func revisesOnlyTheDictatedSuffixAtTheCaret() async {
     let prefix = "A 🧑‍💻 "
     let editor = LocalEditor(prefix + " · original suffix", at: prefix.utf16.count)
-    let writer = CaretWriter(editor)
+    let writer = await CaretWriter(editor)
     await writer.preview(draft("Please open"))
     #expect(editor.view.string == prefix + "Please open · original suffix")
     await writer.preview(draft("Please open the door."))
@@ -67,7 +67,7 @@ private func draft(_ text: String) -> LiveText {
 
 @MainActor @Test func correctsPunctuationAndComplexUnicode() async {
     let editor = LocalEditor("<>", at: 1)
-    let writer = CaretWriter(editor)
+    let writer = await CaretWriter(editor)
     await writer.preview(draft("😎 Добрый день..."))
     await writer.preview(draft("😎 Добрий день!"))
     await writer.preview(draft("😎 Добрий день!"))
@@ -81,26 +81,26 @@ private func draft(_ text: String) -> LiveText {
 
 @MainActor @Test func movingCaretStopsEvenFinalInsertion() async {
     let editor = LocalEditor("left|right", at: 4)
-    let writer = CaretWriter(editor)
+    let writer = await CaretWriter(editor)
     await writer.preview(draft("One"))
     editor.view.setSelectedRange(NSRange(location: 0, length: 0))
     await writer.preview(draft("One more"))
     editor.view.setSelectedRange(NSRange(location: 7, length: 0))
     #expect(await writer.finish("One more.") == .focusChanged)
-    #expect(!writer.cancel())
+    #expect(await writer.cancel() == false)
     #expect(editor.view.string == "leftOne|right")
     #expect(editor.changes.count == 1)
 }
 
 @MainActor @Test func switchingFieldsOrApplicationsStopsEdits() async {
     let editor = LocalEditor("A", at: 1)
-    let writer = CaretWriter(editor)
+    let writer = await CaretWriter(editor)
     await writer.preview(draft("test"))
     editor.focused = false
     await writer.preview(draft("testing"))
     editor.focused = true
     #expect(await writer.finish("testing.") == .focusChanged)
-    let second = CaretWriter(editor)
+    let second = await CaretWriter(editor)
     second.detach()
     #expect(await second.finish("other") == .focusChanged)
     #expect(editor.view.string == "Atest")
@@ -108,20 +108,20 @@ private func draft(_ text: String) -> LiveText {
 
 @MainActor @Test func externalEditAtSameCaretIsNeverReplaced() async {
     let editor = LocalEditor("ab", at: 1)
-    let writer = CaretWriter(editor)
+    let writer = await CaretWriter(editor)
     await writer.preview(draft("old"))
     editor.view.string = "aNEWb"
     editor.view.setSelectedRange(NSRange(location: 4, length: 0))
     #expect(await writer.finish("corrected") == .focusChanged)
-    #expect(!writer.cancel())
+    #expect(await writer.cancel() == false)
     #expect(editor.view.string == "aNEWb")
 }
 
 @MainActor @Test func cancellationRemovesOnlyTheLiveDraftAndRejectsLateAudio() async {
     let editor = LocalEditor("before after", at: 6)
-    let writer = CaretWriter(editor)
+    let writer = await CaretWriter(editor)
     await writer.preview(draft("Привет!"))
-    #expect(writer.cancel())
+    #expect(await writer.cancel())
     await writer.preview(draft("late"))
     #expect(editor.view.string == "before after")
     #expect(editor.selection == NSRange(location: 6, length: 0))
@@ -130,7 +130,7 @@ private func draft(_ text: String) -> LiveText {
 @MainActor @Test func existingSelectionIsReplacedOnlyOnRelease() async {
     let editor = LocalEditor("left middle right", at: 0)
     editor.view.setSelectedRange(NSRange(location: 5, length: 6))
-    let writer = CaretWriter(editor)
+    let writer = await CaretWriter(editor)
     #expect(!writer.canStream)
     await writer.preview(draft("unstable"))
     #expect(editor.view.string == "left middle right")
@@ -141,7 +141,7 @@ private func draft(_ text: String) -> LiveText {
 @MainActor @Test func unverifiedRevisionFailsWithoutDeleting() async {
     for readable in [true, false] {
         let editor = LocalEditor("Header ", at: 7)
-        let writer = CaretWriter(editor)
+        let writer = await CaretWriter(editor)
         await writer.preview(draft("start"))
         editor.supportsReadback = readable
         editor.rejectWrite = true
@@ -156,7 +156,7 @@ private func draft(_ text: String) -> LiveText {
     let editor = LocalEditor("$ ", at: 2)
     editor.canSelect = false
     editor.reportsRange = false
-    let writer = CaretWriter(editor)
+    let writer = await CaretWriter(editor)
     #expect(!writer.canRevise)
     await writer.preview(draft("wrong"))
     await writer.preview(LiveText(committed: "Hello.", visible: "Hello. Worl"))
@@ -166,5 +166,5 @@ private func draft(_ text: String) -> LiveText {
     #expect(editor.changes == ["Hello.", " World!"])
     #expect(editor.view.string == "$ Hello. World!")
     #expect(editor.selections.isEmpty)
-    #expect(!writer.cancel())
+    #expect(await writer.cancel() == false)
 }

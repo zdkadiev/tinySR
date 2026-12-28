@@ -34,7 +34,7 @@ private func speechFile(voice: String, phrase: String) throws -> URL {
         let (input, output) = AsyncStream<[Float]>.makeStream()
         let buffer = try SampleBuffer(format: source.processingFormat, stream: output)
         let editor = LocalEditor("🗒️ [ ] end", at: "🗒️ [".utf16.count)
-        let writer = CaretWriter(editor)
+        let writer = await CaretWriter(editor)
         let engine = Recognizer(models: testModels)
         let job = Task.detached(priority: .userInitiated) {
             try await engine.listen(to: input, language: .automatic, reviseOnRelease: true) { update in
@@ -109,7 +109,7 @@ private func speechFile(voice: String, phrase: String) throws -> URL {
     let editor = LocalEditor("$ ", at: 2)
     editor.reportsRange = false
     editor.canSelect = false
-    let writer = CaretWriter(editor)
+    let writer = await CaretWriter(editor)
     let task = Task.detached {
         try await Recognizer(models: testModels).listen(to: stream, language: .russian, reviseOnRelease: false) { update in
             await writer.preview(update)

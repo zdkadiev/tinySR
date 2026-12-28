@@ -3,70 +3,77 @@ import Foundation
 /// One shortcut gesture owns one microphone, one focus anchor and at most one decoder.
 @MainActor
 final class Dictation {
-    let microphone: Microphone
-    let start: TimeInterval
-    private let target: InsertionTarget
-    private let writer: CaretWriter?
+    let id = UUID()
+    private let capture: AudioCapture
     private let recognizer: Recognizer
     private let language: Language
+    private let liveTyping: Bool
+    private var target: InsertionTarget?
+    private var writer: CaretWriter?
     private var job: Task<Transcript, Error>?
+    var ready = false
 
-    init(target: InsertionTarget, settings: Preferences) throws {
+    init(capture: AudioCapture, settings: Preferences) {
+        self.capture = capture
+        recognizer = Recognizer(models: Bundle.main.resourceURL!.appendingPathComponent("Models"))
+        language = settings.language
+        liveTyping = settings.liveTyping
+    }
+
+    func start(for target: InsertionTarget) async throws {
         self.target = target
-        let recognizer = Recognizer(models: Bundle.main.resourceURL!.appendingPathComponent("Models"))
-        self.recognizer = recognizer
-        let language = settings.language
-        self.language = language
-        let writer = target.trusted ? CaretWriter(target) : nil
-        self.writer = writer
-        if let writer, writer.canStream, settings.liveTyping {
+        if target.trusted { writer = await CaretWriter(target) }
+        try Task.checkCancellation()
+        if let writer, writer.canStream, liveTyping {
             let (input, output) = AsyncStream<[Float]>.makeStream()
-            microphone = try Microphone(stream: output)
+            try await capture.start(id, stream: output)
+            try Task.checkCancellation()
             let revise = writer.canRevise
-            job = Task.detached(priority: .userInitiated) {
+            job = Task.detached(priority: .userInitiated) { [recognizer, language] in
                 try await recognizer.listen(to: input, language: language, reviseOnRelease: revise) { text in
                     await writer.preview(text)
                 }
             }
         } else {
-            microphone = try Microphone()
+            try await capture.start(id)
         }
-        start = ProcessInfo.processInfo.systemUptime
     }
 
     func appActivated() {
-        if !target.isFrontmost { writer?.detach() }
+        if let target, !target.isFrontmost { writer?.detach() }
     }
 
-    func endCapture() throws -> Task<Transcript, Error>? {
+    func endCapture() async throws -> Transcript? {
         writer?.stopPreviews()
-        let audio = try microphone.stop()
-        guard microphone.buffer.meter.frames >= Recognizer.sampleRate / 5 else {
-            cancel()
+        let audio = try await capture.finish(id)
+        try Task.checkCancellation()
+        guard audio.frames >= Recognizer.sampleRate / 5 else {
+            await cancel()
             return nil
         }
-        if let job { return job }
-        let task = Task.detached(priority: .userInitiated) { [recognizer, language] in
-            try recognizer.transcribe(audio, language: language)
+        let decoder = job ?? Task.detached(priority: .userInitiated) { [recognizer, language] in
+            try recognizer.transcribe(audio.samples, language: language)
         }
-        job = task
-        return task
+        job = decoder
+        return try await withTaskCancellationHandler {
+            try await decoder.value
+        } onCancel: { decoder.cancel() }
     }
 
     func deliver(_ text: String) async -> InsertionTarget.Outcome {
-        guard let writer else { return Clipboard.copy(text) ? .copied : .unavailable }
-        let result = await writer.finish(text)
-        target.endPasting(transcript: text)
-        return result
+        guard let target else { return .unavailable }
+        return await target.deliver(text, through: writer)
     }
 
     @discardableResult
-    func cancel() -> Bool {
+    func cancel() async -> Bool {
         job?.cancel()
         writer?.stopPreviews()
-        _ = try? microphone.stop()
-        let removed = writer?.cancel() ?? true
-        target.endPasting(transcript: nil)
+        _ = try? await capture.stop(id)
+        // Let an in-flight AX edit complete before deciding what can be removed.
+        _ = await job?.result
+        let removed = await writer?.cancel() ?? true
+        target?.endPasting(transcript: nil)
         return removed
     }
 }

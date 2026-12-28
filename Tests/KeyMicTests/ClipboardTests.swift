@@ -56,3 +56,12 @@ import Testing
     paste.finish(transcript: "part next")
     #expect(board.string(forType: .string) == "manual copy")
 }
+
+@Test func uncertainSelectionWritesNeverTriggerASecondPaste() {
+    #expect(InsertionTarget.writeOutcome(.success) == .inserted)
+    #expect(InsertionTarget.writeOutcome(.attributeUnsupported) == nil)
+    #expect(InsertionTarget.writeOutcome(.notImplemented) == nil)
+    for result in [AXError.cannotComplete, .failure, .invalidUIElement, .apiDisabled] {
+        #expect(InsertionTarget.writeOutcome(result) == .unavailable)
+    }
+}

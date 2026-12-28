@@ -23,14 +23,13 @@ struct CaretEdit: Equatable {
 }
 
 /// Read only what KeyMic has already written. No full-document reads.
-@MainActor
-protocol CaretDestination: AnyObject {
-    var focused: Bool { get }
-    var selection: NSRange? { get }
-    var canSelect: Bool { get }
-    func text(in range: NSRange) -> String?
-    func select(_ range: NSRange) -> Bool
-    func write(_ text: String, replacing selection: NSRange?) -> InsertionTarget.Outcome
+protocol CaretDestination: AnyObject, Sendable {
+    var focused: Bool { get async }
+    var selection: NSRange? { get async }
+    var canSelect: Bool { get async }
+    func text(in range: NSRange) async -> String?
+    func select(_ range: NSRange) async -> Bool
+    func write(_ text: String, replacing selection: NSRange?) async -> InsertionTarget.Outcome
 }
 
 @MainActor
@@ -43,10 +42,11 @@ final class CaretWriter {
     private var blocked: InsertionTarget.Outcome?
     private var pendingPaste: ContinuousClock.Instant?
 
-    init(_ destination: any CaretDestination) {
+    init(_ destination: any CaretDestination) async {
         self.destination = destination
-        anchor = destination.selection
-        canRevise = anchor?.length == 0 && destination.canSelect
+        anchor = await destination.selection
+        let selectable = await destination.canSelect
+        canRevise = anchor?.length == 0 && selectable
     }
 
     /// Keep a user's pre-existing selection intact until the final result.
@@ -58,7 +58,7 @@ final class CaretWriter {
         guard !next.isEmpty, next != written else { return }
         await waitForPaste()
         guard accepting, !Task.isCancelled else { return }
-        _ = apply(next)
+        _ = await apply(next)
     }
 
     func stopPreviews() { accepting = false }
@@ -67,18 +67,18 @@ final class CaretWriter {
         stopPreviews()
         await waitForPaste()
         guard !Task.isCancelled, !transcript.isEmpty else { return .unavailable }
-        return apply(transcript)
+        return await apply(transcript)
     }
 
     /// Losing focus ends this insertion permanently, even if the user switches back.
     func detach() { blocked = .focusChanged }
 
     @discardableResult
-    func cancel() -> Bool {
+    func cancel() async -> Bool {
         stopPreviews()
         guard !written.isEmpty else { return true }
         guard canRevise, blocked == nil else { return false }
-        let outcome = apply("")
+        let outcome = await apply("")
         return outcome == .inserted || outcome == .pasted
     }
 
@@ -94,10 +94,10 @@ final class CaretWriter {
         return NSRange(location: anchor.location + written.utf16.count, length: 0)
     }
 
-    private func apply(_ next: String) -> InsertionTarget.Outcome {
+    private func apply(_ next: String) async -> InsertionTarget.Outcome {
         if let blocked { return blocked }
         let expected = expectedSelection
-        guard destination.focused, destination.selection == expected else {
+        guard await destination.focused, await destination.selection == expected else {
             return stop(.focusChanged)
         }
         if next == written { return .inserted }
@@ -106,36 +106,40 @@ final class CaretWriter {
         var selected = expected
         if canRevise, let anchor, !written.isEmpty {
             let owned = NSRange(location: anchor.location, length: written.utf16.count)
-            if let actual = destination.text(in: owned), !actual.utf16.elementsEqual(written.utf16) {
+            if let actual = await destination.text(in: owned), !actual.utf16.elementsEqual(written.utf16) {
                 return stop(.focusChanged)
             }
         }
         if edit.range.length > 0 {
             // Without a verifiable range (for example a terminal), commits only append.
-            guard canRevise, let expected, destination.focused, destination.selection == expected,
-                  destination.select(edit.range) else { return stop(.focusChanged) }
+            guard canRevise, let expected, await destination.focused, await destination.selection == expected,
+                  await destination.select(edit.range) else { return stop(.focusChanged) }
             selected = edit.range
-            guard destination.focused, destination.selection == selected,
-                  let actual = destination.text(in: edit.range),
+            guard await destination.focused, await destination.selection == selected,
+                  let actual = await destination.text(in: edit.range),
                   actual.utf16.elementsEqual(edit.previous.utf16) else {
-                restoreSelection(from: edit.range, to: expected)
+                await restoreSelection(from: edit.range, to: expected)
                 return stop(.focusChanged)
             }
         }
-        let result = destination.write(edit.replacement, replacing: selected)
+        guard blocked == nil, !Task.isCancelled else {
+            if edit.range.length > 0, let expected { await restoreSelection(from: edit.range, to: expected) }
+            return stop(.focusChanged)
+        }
+        let result = await destination.write(edit.replacement, replacing: selected)
         switch result {
         case .inserted, .pasted:
             written = next
             if result == .pasted { pendingPaste = .now.advanced(by: .milliseconds(90)) }
         case .copied, .unavailable, .focusChanged:
-            if edit.range.length > 0, let expected { restoreSelection(from: edit.range, to: expected) }
+            if edit.range.length > 0, let expected { await restoreSelection(from: edit.range, to: expected) }
             return stop(result)
         }
         return result
     }
 
-    private func restoreSelection(from selected: NSRange, to original: NSRange) {
-        if destination.focused, destination.selection == selected { _ = destination.select(original) }
+    private func restoreSelection(from selected: NSRange, to original: NSRange) async {
+        if await destination.focused, await destination.selection == selected { _ = await destination.select(original) }
     }
 
     private func stop(_ outcome: InsertionTarget.Outcome) -> InsertionTarget.Outcome {

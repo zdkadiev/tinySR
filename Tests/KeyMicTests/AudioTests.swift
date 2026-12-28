@@ -65,3 +65,67 @@ func streamingConversionAndLateFrames(rate: Double) throws {
     #expect(chunks.map(\.count) == [1024, 1024, 1024])
     #expect(chunks.map { $0[0] } == [0.25, 0.5, 0.75])
 }
+
+@Test(arguments: [187.5, 1_000.0, 4_000.0])
+func meterSeparatesSpeechBandsAfterResampling(frequency: Double) throws {
+    let source = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+    let input = try #require(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 1024))
+    let channel = try #require(input.floatChannelData?[0])
+    let capture = try SampleBuffer(format: source)
+    input.frameLength = 1024
+    for block in 0..<6 {
+        for i in 0..<1024 {
+            channel[i] = 0.5 * Float(sin(2 * .pi * frequency * Double(block * 1024 + i) / 48_000))
+        }
+        capture.receive(input)
+    }
+    let level = capture.meter.levels
+    #expect(abs(level.rms - 0.354) < 0.02)
+    for (tone, magnitude) in [(187.5, level.low), (1_000.0, level.mid), (4_000.0, level.high)] {
+        #expect(abs(magnitude - (frequency == tone ? 0.354 : 0)) < 0.015)
+    }
+    for i in 0..<1024 { channel[i] = 0 }
+    for _ in 0..<4 { capture.receive(input) }
+    #expect(capture.meter.levels == .silence)
+}
+
+@Test func analysisPreservesShortAndOversizedChunks() throws {
+    let source = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+    let input = try #require(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 4096))
+    let channel = try #require(input.floatChannelData?[0])
+    let capture = try SampleBuffer(format: source)
+    var original = [Float]()
+    for size in [1, 23, 400, 4096, 9] {
+        input.frameLength = AVAudioFrameCount(size)
+        for i in 0..<size {
+            channel[i] = Float(i % 17) / 17
+            original.append(channel[i])
+        }
+        capture.receive(input)
+        let level = capture.meter.levels
+        #expect([level.rms, level.low, level.mid, level.high].allSatisfy { $0.isFinite && $0 >= 0 })
+    }
+    #expect(try capture.finish() == original)
+}
+
+@Test func liveMeterKeepsItsSpectralWindowAcrossSmallChunks() async throws {
+    let (stream, continuation) = AsyncStream<[Float]>.makeStream()
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+    let pcm = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 128))
+    let channel = try #require(pcm.floatChannelData?[0])
+    pcm.frameLength = 128
+    let capture = try SampleBuffer(format: format, stream: continuation)
+    for block in 0..<4 {
+        for i in 0..<128 {
+            channel[i] = 0.5 * Float(sin(2 * .pi * 187.5 * Double(128 * block + i) / 16_000))
+        }
+        capture.receive(pcm)
+    }
+    let level = capture.meter.levels
+    #expect(abs(level.low - 0.354) < 0.015)
+    #expect(level.mid < 0.01 && level.high < 0.01)
+    #expect(try capture.finish().isEmpty)
+    var delivered = 0
+    for await chunk in stream { delivered += chunk.count }
+    #expect(delivered == 512 && capture.meter.frames == delivered)
+}

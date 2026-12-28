@@ -2,25 +2,30 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
+/// Serial executor for potentially blocking Accessibility calls.
+@globalActor
+actor AccessibilityWork {
+    static let shared = AccessibilityWork()
+}
+
 /// Bound to the application, window and focused element where the shortcut was pressed.
-@MainActor
+@AccessibilityWork
 final class InsertionTarget: CaretDestination {
-    enum Outcome: Equatable {
+    enum Outcome: Equatable, Sendable {
         case inserted, pasted, copied, focusChanged, unavailable
     }
 
-    private let pid: pid_t
+    nonisolated private let pid: pid_t
     private let window: AXUIElement?
     private let field: AXUIElement?
-    let trusted: Bool
-    let isSecure: Bool
-    private var clipboard: PasteSequence?
+    nonisolated let trusted: Bool
+    nonisolated let isSecure: Bool
+    @MainActor private var clipboard: PasteSequence?
 
-    init() {
-        let process = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
-        pid = process
+    init(pid: pid_t) {
+        self.pid = pid
         trusted = AXIsProcessTrusted()
-        let app = AXUIElementCreateApplication(process)
+        let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.15)
         window = trusted ? Self.element(app, kAXFocusedWindowAttribute) : nil
         field = trusted ? Self.element(app, kAXFocusedUIElementAttribute) : nil
@@ -42,15 +47,15 @@ final class InsertionTarget: CaretDestination {
         return (value as! AXUIElement)
     }
 
-    var isFrontmost: Bool {
+    nonisolated var isFrontmost: Bool {
         pid != 0 && pid != ProcessInfo.processInfo.processIdentifier
             && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
 
     var focused: Bool {
         guard trusted, isFrontmost else { return false }
-        let now = InsertionTarget()
-        return !now.isSecure && now.trusted && now.pid == pid && now.window == window && now.field == field
+        let now = InsertionTarget(pid: pid)
+        return !now.isSecure && now.trusted && isFrontmost && now.window == window && now.field == field
     }
 
     var selection: NSRange? {
@@ -92,13 +97,18 @@ final class InsertionTarget: CaretDestination {
         return AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value) == .success
     }
 
-    func write(_ text: String, replacing expected: NSRange?) -> Outcome {
-        guard !isSecure, focused, selection == expected else { return .focusChanged }
-        if let field, writable(kAXSelectedTextAttribute) {
-            let status = AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString)
-            if status == .success { return .inserted }
-            // A timeout may already have changed the field. Never send the text twice.
-            if status == .cannotComplete { return .unavailable }
+    func write(_ text: String, replacing expected: NSRange?) async -> Outcome {
+        guard !Task.isCancelled, !isSecure, focused, selection == expected else { return .focusChanged }
+        if let field {
+            var settable = DarwinBoolean(false)
+            let attribute = kAXSelectedTextAttribute as CFString
+            let query = AXUIElementIsAttributeSettable(field, attribute, &settable)
+            if query != .success, let outcome = Self.writeOutcome(query) { return outcome }
+            if query == .success, settable.boolValue {
+                guard !Task.isCancelled, isFrontmost, !IsSecureEventInputEnabled() else { return .focusChanged }
+                let status = AXUIElementSetAttributeValue(field, attribute, text as CFString)
+                if let outcome = Self.writeOutcome(status) { return outcome }
+            }
         }
         if text.isEmpty {
             // Only a positively verified selection can be removed. Never backspace
@@ -108,9 +118,34 @@ final class InsertionTarget: CaretDestination {
         }
 
         // Terminals and some web editors implement Paste but not AXSelectedText.
-        if clipboard == nil { clipboard = PasteSequence(board: .general) }
-        guard clipboard?.stage(text) == true else { return .unavailable }
+        guard await stagePaste(text) else { return .unavailable }
         return send(key: kVK_ANSI_V, modifiers: .maskCommand, expected: expected)
+    }
+
+    // A timed-out editor may already have applied the write.
+    nonisolated static func writeOutcome(_ result: AXError) -> Outcome? {
+        switch result {
+        case .success: .inserted
+        case .attributeUnsupported, .notImplemented: nil
+        default: .unavailable
+        }
+    }
+
+    @MainActor private func stagePaste(_ text: String) -> Bool {
+        guard !Task.isCancelled else { return false }
+        if clipboard == nil { clipboard = PasteSequence(board: .general) }
+        return clipboard?.stage(text) == true
+    }
+
+    @MainActor
+    func deliver(_ text: String, through writer: CaretWriter? = nil, using board: NSPasteboard = .general) async -> Outcome {
+        guard !Task.isCancelled, !text.isEmpty, !isSecure else { return .unavailable }
+        guard trusted else { return Clipboard.copy(text, to: board) ? .copied : .unavailable }
+        let destination: CaretWriter
+        if let writer { destination = writer } else { destination = await CaretWriter(self) }
+        let result = await destination.finish(text)
+        endPasting(transcript: text)
+        return result
     }
 
     private func send(key: Int, modifiers: CGEventFlags, expected: NSRange?) -> Outcome {
@@ -118,7 +153,7 @@ final class InsertionTarget: CaretDestination {
               let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false)
         else { return .unavailable }
-        guard focused, selection == expected else { return .focusChanged }
+        guard focused, selection == expected, !Task.isCancelled, isFrontmost, !IsSecureEventInputEnabled() else { return .focusChanged }
         down.flags = modifiers
         up.flags = modifiers
         down.postToPid(pid)
@@ -126,7 +161,7 @@ final class InsertionTarget: CaretDestination {
         return .pasted
     }
 
-    func endPasting(transcript: String?) {
+    @MainActor func endPasting(transcript: String?) {
         guard let clipboard else { return }
         self.clipboard = nil
         Task {

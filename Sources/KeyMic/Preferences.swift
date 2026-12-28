@@ -11,14 +11,16 @@ final class Preferences {
     var liveTyping: Bool { didSet { store.set(liveTyping, forKey: "liveTyping") } }
     var mode: PressMode { didSet { store.set(mode.rawValue, forKey: "mode") } }
     var language: Language { didSet { store.set(language.rawValue, forKey: "language") } }
+    var completionSound: Bool { didSet { store.set(completionSound, forKey: "completionSound") } }
 
     init(store: UserDefaults = .standard) {
         self.store = store
         liveTyping = store.object(forKey: "liveTyping") as? Bool ?? true
         shortcut = store.data(forKey: "shortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
             ?? .initial
-        mode = store.string(forKey: "mode").flatMap(PressMode.init(rawValue:)) ?? .hold
+        mode = store.string(forKey: "mode").flatMap(PressMode.init(rawValue:)) ?? .toggle
         language = store.string(forKey: "language").flatMap(Language.init(rawValue:)) ?? .automatic
+        completionSound = store.bool(forKey: "completionSound")
     }
 }
 
@@ -136,6 +138,13 @@ final class SettingsPanel: NSViewController {
         languages.setAccessibilityLabel("Speech language")
         _ = row([icon("globe"), NSTextField(labelWithString: "Language"), spacer(), languages])
 
+        let sound = NSSwitch()
+        sound.setAccessibilityLabel("Completion sound")
+        sound.state = settings.completionSound ? .on : .off
+        sound.target = self
+        sound.action = #selector(changeCompletionSound)
+        _ = row([icon("speaker.wave.1"), NSTextField(labelWithString: "Completion sound"), spacer(), sound])
+
         divide()
         button(microphone, title: "Allow", action: #selector(allowMicrophone))
         button(insertion, title: "Enable", action: #selector(allowInsertion))
@@ -216,6 +225,10 @@ final class SettingsPanel: NSViewController {
     @objc private func changeLanguage() {
         guard Language.allCases.indices.contains(languages.indexOfSelectedItem) else { return }
         settings.language = Language.allCases[languages.indexOfSelectedItem]
+    }
+
+    @objc private func changeCompletionSound(_ sender: NSSwitch) {
+        settings.completionSound = sender.state == .on
     }
 
     @objc func startRecordingShortcut() {

@@ -1,5 +1,4 @@
 import AVFoundation
-import Accelerate
 import Foundation
 
 /// A tap can outlive stop(). The lock protects the converter and captured audio, and
@@ -15,30 +14,42 @@ final class SampleBuffer: @unchecked Sendable {
     private var pendingInput: AVAudioPCMBuffer?
     private var closed = false
     private var failure: SpeechError?
-    private var amplitude: Float = 0
+    private let analyzer: SpeechAnalyzer?
+    private var output: AVAudioPCMBuffer
+    private var levels = SpeechLevels.silence
 
-    init(format: AVAudioFormat, stream: AsyncStream<[Float]>.Continuation? = nil) throws {
+    init(format: AVAudioFormat, stream: AsyncStream<[Float]>.Continuation? = nil, analyze: Bool = true) throws {
         self.stream = stream
         guard format.channelCount > 0, format.sampleRate > 0,
               let mono = AVAudioFormat(standardFormatWithSampleRate: Double(Recognizer.sampleRate), channels: 1),
-              let converter = AVAudioConverter(from: format, to: mono) else {
+              let converter = AVAudioConverter(from: format, to: mono),
+              let output = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 1056) else {
             throw SpeechError.audioUnavailable
         }
         converter.primeMethod = .none
         self.converter = converter
+        self.output = output
+        analyzer = analyze ? SpeechAnalyzer() : nil
     }
 
     func receive(_ buffer: AVAudioPCMBuffer) {
         lock.withLock {
             guard !closed, failure == nil, framesCaptured < Self.limit, buffer.frameLength > 0 else { return }
-            let format = converter.outputFormat
-            let frames = ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate)
-            guard buffer.format == converter.inputFormat,
-                  let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames) + 32)
-            else {
+            guard buffer.format == converter.inputFormat else {
                 failure = .audioConversion
                 return
             }
+            let format = converter.outputFormat
+            let frames = ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate)
+            let capacity = AVAudioFrameCount(frames) + 32
+            if output.frameCapacity < capacity {
+                guard let larger = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
+                    failure = .audioConversion
+                    return
+                }
+                output = larger
+            }
+            output.frameLength = 0
             // convert() synchronously requests an input buffer, possibly more than once.
             pendingInput = buffer
             defer { pendingInput = nil }
@@ -53,8 +64,8 @@ final class SampleBuffer: @unchecked Sendable {
             }
             let count = min(Int(output.frameLength), Self.limit - framesCaptured)
             guard count > 0 else { return }
-            vDSP_rmsqv(data, 1, &amplitude, vDSP_Length(count))
             let converted = UnsafeBufferPointer(start: data, count: count)
+            if let analyzer { levels = analyzer.measure(converted) }
             if let stream {
                 stream.yield(Array(converted))
             } else {
@@ -64,8 +75,8 @@ final class SampleBuffer: @unchecked Sendable {
         }
     }
 
-    var meter: (rms: Float, frames: Int, failed: Bool) {
-        lock.withLock { (amplitude, framesCaptured, failure != nil) }
+    var meter: (levels: SpeechLevels, frames: Int, failed: Bool) {
+        lock.withLock { (levels, framesCaptured, failure != nil) }
     }
 
     func finish() throws -> [Float] {
@@ -83,7 +94,7 @@ final class SampleBuffer: @unchecked Sendable {
         guard Double(file.length) <= file.processingFormat.sampleRate * Double(limitSeconds) else {
             throw SpeechError.fileTooLong
         }
-        let accumulator = try SampleBuffer(format: file.processingFormat)
+        let accumulator = try SampleBuffer(format: file.processingFormat, analyze: false)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096) else {
             throw SpeechError.audioConversion
         }
@@ -96,13 +107,60 @@ final class SampleBuffer: @unchecked Sendable {
     }
 }
 
-@MainActor
-final class Microphone {
+protocol RecordingInput: AnyObject {
+    var buffer: SampleBuffer { get }
+    var running: Bool { get }
+    func stop() throws -> [Float]
+}
+
+/// Serialize device lifetime off the UI thread. A delayed cleanup from a
+/// cancelled activation must never tear down the next activation's tap.
+actor AudioCapture {
+    typealias Open = @Sendable (AsyncStream<[Float]>.Continuation?) throws -> any RecordingInput
+    private let open: Open
+    private var active: (id: UUID, input: any RecordingInput)?
+
+    init(open: @escaping Open = { try Microphone(stream: $0) }) {
+        self.open = open
+    }
+
+    func start(_ id: UUID, stream: AsyncStream<[Float]>.Continuation? = nil) throws {
+        try Task.checkCancellation()
+        if let active { _ = try? stop(active.id) }
+        try Task.checkCancellation()
+        active = (id, try open(stream))
+        if Task.isCancelled {
+            _ = try? stop(id)
+            throw CancellationError()
+        }
+    }
+
+    func status(_ id: UUID) throws -> (levels: SpeechLevels, frames: Int) {
+        guard let active, active.id == id else { throw CancellationError() }
+        let meter = active.input.buffer.meter
+        guard !meter.failed else { throw SpeechError.audioConversion }
+        guard active.input.running else { throw SpeechError.audioUnavailable }
+        return (meter.levels, meter.frames)
+    }
+
+    func stop(_ id: UUID) throws -> [Float] {
+        try finish(id).samples
+    }
+
+    func finish(_ id: UUID) throws -> (samples: [Float], frames: Int) {
+        guard let current = active, current.id == id else { return ([], 0) }
+        active = nil
+        let samples = try current.input.stop()
+        return (samples, current.input.buffer.meter.frames)
+    }
+}
+
+private final class Microphone: RecordingInput {
     private let engine = AVAudioEngine()
     let buffer: SampleBuffer
     private var active = false
 
-    init(stream: AsyncStream<[Float]>.Continuation? = nil) throws {
+    init(stream: AsyncStream<[Float]>.Continuation?) throws {
         guard AVCaptureDevice.default(for: .audio) != nil else { throw SpeechError.audioUnavailable }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -118,8 +176,8 @@ final class Microphone {
         }
     }
 
-    // Build the block outside MainActor. Core Audio invokes it on an audio thread.
-    private nonisolated static func tap(_ buffer: SampleBuffer) -> AVAudioNodeTapBlock {
+    // Core Audio invokes this closure on an audio thread.
+    private static func tap(_ buffer: SampleBuffer) -> AVAudioNodeTapBlock {
         { pcm, _ in buffer.receive(pcm) }
     }
 

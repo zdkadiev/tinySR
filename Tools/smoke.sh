@@ -30,6 +30,6 @@ fi
 echo "Native transcription and bundle checks passed."
 if [[ "${1:-}" == --measure ]]; then
     swiftc -parse-as-library -O -swift-version 6 -I Sources/CTinyASR -L .deps/tinyasr/target/release \
-        Sources/KeyMic/{Audio,Recognition}.swift Tools/Measure.swift -o "$dir/measure"
+        Sources/KeyMic/{Audio,Recognition,SpeechAnalyzer,Indicator/SpeechLevels}.swift Tools/Measure.swift -o "$dir/measure"
     "$dir/measure" "$app/Contents/Resources/Models" "$dir"/{en,ru,uk}.wav
 fi

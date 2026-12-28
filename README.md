@@ -6,7 +6,7 @@ Offline dictation for macOS. One global shortcut streams speech into the focused
 
 1. Open `~/Applications/KeyMic.app` and click the waveform in the menu bar.
 2. Click **Allow** beside Microphone. For automatic insertion, click **Enable…** beside Auto-insert and grant KeyMic Accessibility access in System Settings. Without Accessibility, KeyMic puts the text on your clipboard for manual pasting.
-3. Select **Live** for text as you speak or **On release** for a single insertion. Focus an editor. Hold **⌥ Space** (the default), speak, and release. In **Toggle** mode, press once to start and again to finish.
+3. Choose **Live** for text as you speak or **On release** for a single insertion. Focus an editor. Press **⌥ Space** once. A dim sun appears above the Dock while the microphone starts. When Earth appears, speak. Press **⌥ Space** again to finish. **Toggle** is the default. An explicitly saved **Hold to talk** setting is preserved, so you can also hold the shortcut to record and release to finish.
 4. To choose another shortcut, click the pencil and press a function key (F1–F20) or a combination containing Control, Option, or Command. Escape cancels. Some keyboards require Fn for function keys.
 
 **Auto** detects English, Russian, or Ukrainian from the first speech and can correct the language on release. Pick a fixed language for faster initial results or if short phrases are misidentified. A recording stops at five minutes. Only the chosen shortcut is registered globally.
@@ -16,12 +16,30 @@ Offline dictation for macOS. One global shortcut streams speech into the focused
 - With an empty selection in an editor that exposes a writable caret range, KeyMic updates the text as it hears you. It replaces only the changed suffix of its previous draft. At the end it checks the full recording and applies corrections once.
 - When a terminal or other app hides the caret range, KeyMic appends committed phrases at sentence boundaries and the rest when you finish. A short phrase without a pause may appear only at the end. KeyMic never guesses a number of characters to erase.
 - If you selected text before recording, KeyMic waits until the end to replace that selection. If you move to another app, switch fields, or change the reported caret position, updates stop. **Copy last text** lets you recover the complete result.
-- Click **×** on the meter to cancel. KeyMic removes a draft only if it can still verify the original field, caret, and exact text. Committed text in a terminal stays in place. Choose **On release** to keep partial drafts out of the editor.
+- Click the menu bar icon to discard a recording. KeyMic removes a draft only if it can still verify the original field, caret, and exact text. Committed text in a terminal stays in place. Choose **On release** to keep partial drafts out of the editor.
 - After a local update, check that **Auto-insert** says **Enabled**. If the switch in System Settings disagrees, see [Repair permissions after an update](#repair-permissions-after-an-update).
+
+## Living Sun
+
+The sun breathes from the center out. Speech expands the corona horizontally while the textured disk stays round. The three speech bands drive the disk, curling flames, and glow independently. Colors converge during transcription. Successful delivery ends with a pulse and fade. Enable **Completion sound** for a quiet cue. Cancellation stays silent.
+
+Earth marks the first captured samples. It starts at twelve o’clock, eases clockwise one tick each second and completes a lap every minute. The orbit's tilt and proportions vary between recordings. The globe turns on an inclined axis with independently drifting clouds and a sunlit hemisphere. The panel is click-through and never takes keyboard focus.
+
+The indicator follows local time, appearance, Low Power Mode, Reduce Motion, Reduce Transparency, and Increase Contrast. Reduce Motion keeps Earth still and shows speech through light changes. The built-in display's backlight influences the palette when macOS exposes it through IOKit. Other displays use neutral brightness.
+
+### Preview without installing
+
+Run `make preview` on macOS 14 or newer with Swift 6. This builds the same AppKit and Core Animation renderer with simulated levels. It requires no Rust, models, microphone, Accessibility access, or global shortcut. Close the controls to quit.
+
+- **Cycle** shows a full one-minute orbit through five times of day with pauses and simulated speech, followed by processing, completion and a separate silent cancellation. Select a stage to hold it or replay a transition. Choose **Cycle** again to resume.
+- Change the palette, appearance, power, motion, or sound in the preview without changing KeyMic or system settings.
+- `make preview PREVIEW_ARGS=--once` runs one automatic pass without the controls and exits.
 
 ## How it works
 
 The menu bar app uses Swift, AppKit, AVAudioEngine, AVAudioConverter, and the macOS hotkey API. It converts microphone input to mono 16 kHz floats in memory. [TinyASR](https://github.com/dkaraush/tinyasr) is compiled into the native executable. The bundled [Telegram model](https://huggingface.co/TelegramMessenger/TinyASR) is `en-ru-uk.tzf`, with Silero for voice activity detection and TinyLID for language detection. A single consumer feeds microphone chunks to TinyASR’s live session. It uses low-CPU partial decoding and up to four workers. The final pass reuses the loaded weights. The model and workers are released after each dictation.
+
+Accelerate measures loudness and three frequency bands from the same converted samples. A 512-sample Hann window spans 32 ms. The UI reads levels at 20 Hz and Core Animation interpolates between measurements. The compositor runs the independent motion cycles and queued OKLCH colors. Each activation gets a fresh seed. Hiding the panel cancels pending work and removes layer and mask animations.
 
 KeyMic needs no server, runtime downloads, Python installation, or API key. The microphone is inactive while idle. KeyMic writes no microphone recordings or transcript history to disk. **Copy last text** retains only the latest result in memory for two minutes, cleared on sleep or quit.
 
@@ -57,8 +75,11 @@ To use an existing copy of the exact model during a build, run `KEYMIC_MODEL="$H
 - `KEYMIC_REALTIME=1 make test` feeds the integration test at speaking speed and reports when text first appeared.
 - `make check` also verifies the signed bundle, system library dependencies, model checksums, automatic versus manual recognition, and installer warnings with temporary signed test bundles.
 - `make benchmark` times seven in-process recognition passes per generated clip, including model loading. It excludes microphone startup and text insertion.
+- `make benchmark-indicator` compares the original indicator from `50df13e` with the current renderer, then samples display pacing. See the [M4 Pro measurements](Docs/Living-Sun.md). The benchmark needs Git history and a visible display. Set `SAMPLE_SECONDS` to change the default eight seconds per state.
+- `Tools/benchmark-indicator.sh --hidden` checks for leftover animations and measures 20 seconds of hidden renderer activity with LLVM coverage counters.
+- `make stress-indicator` exercises real recognition on synthesized speech, a private text view and pasteboard, delayed Accessibility work, and 80 rapid restarts. Add `STRESS_ARGS=--microphone` to start and immediately stop the actual input six times if already authorized. The test discards the captured samples.
 - To transcribe a local audio file of up to five minutes, run `~/Applications/KeyMic.app/Contents/MacOS/KeyMic --transcribe "file.wav" auto`. Language choices are `auto`, `en`, `ru`, and `uk`.
 
-For a live check, put the caret between two words in TextEdit. Dictate a sentence and verify interim edits before finishing, with the original surrounding text intact. Try canceling, moving the caret, and switching to another editor before releasing. The other editor should stay unchanged.
+For a live check, put the caret between two words in TextEdit. Dictate a sentence and verify interim edits before finishing, with the original surrounding text intact. Try canceling, moving the caret, and switching to another editor before finishing. The other editor should stay unchanged.
 
 See [third-party notices](Resources/Notices.txt) for TinyASR, its models, and Silero VAD.
