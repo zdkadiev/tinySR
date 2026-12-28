@@ -31,3 +31,12 @@ import Testing
     Clipboard.restore(snapshot, to: board, ifUnchangedSince: generation)
     #expect(board.string(forType: .string) == "new")
 }
+
+@Test func uncertainSelectionWritesNeverTriggerASecondPaste() {
+    #expect(InsertionTarget.writeOutcome(.success) == .inserted)
+    #expect(InsertionTarget.writeOutcome(.attributeUnsupported) == nil)
+    #expect(InsertionTarget.writeOutcome(.notImplemented) == nil)
+    for result in [AXError.cannotComplete, .failure, .invalidUIElement, .apiDisabled] {
+        #expect(InsertionTarget.writeOutcome(result) == .unavailable)
+    }
+}

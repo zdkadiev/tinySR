@@ -62,15 +62,25 @@ final class InsertionTarget {
         if let field {
             var writable = DarwinBoolean(false)
             let attribute = kAXSelectedTextAttribute as CFString
-            if AXUIElementIsAttributeSettable(field, attribute, &writable) == .success, writable.boolValue {
+            let query = AXUIElementIsAttributeSettable(field, attribute, &writable)
+            if query != .success { return Self.writeOutcome(query) }
+            if writable.boolValue {
                 guard !Task.isCancelled, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                       !IsSecureEventInputEnabled() else { return .focusChanged }
-                if AXUIElementSetAttributeValue(field, attribute, text as CFString) == .success {
-                    return .inserted
-                }
+                return Self.writeOutcome(AXUIElementSetAttributeValue(field, attribute, text as CFString))
             }
         }
         return nil
+    }
+
+    // A timed-out editor may already have applied the write. Only a
+    // definitive lack of support permits a second insertion method.
+    nonisolated static func writeOutcome(_ result: AXError) -> Outcome? {
+        switch result {
+        case .success: .inserted
+        case .attributeUnsupported, .notImplemented: nil
+        default: .unavailable
+        }
     }
 
     @MainActor
