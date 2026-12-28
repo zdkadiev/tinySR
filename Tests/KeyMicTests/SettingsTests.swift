@@ -14,23 +14,20 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     defer { store.removePersistentDomain(forName: name) }
     let settings = Preferences(store: store)
     #expect(settings.mode == .toggle)
-    #expect(settings.liveTyping)
-    settings.liveTyping = false
     #expect(settings.shortcut == .initial)
     #expect(settings.language == .automatic)
     settings.mode = .hold
     settings.language = .russian
-    settings.shortcut = Shortcut(code: UInt16(kVK_F17), modifiers: 0, key: "F17")
+    settings.shortcut = Shortcut.hotkey(code: UInt16(kVK_F17), modifiers: 0, key: "F17")
     let next = Preferences(store: store)
     #expect(next.mode == .hold)
-    #expect(!next.liveTyping)
     #expect(next.language == .russian)
     #expect(next.shortcut == settings.shortcut)
     store.set(Data([0]), forKey: "shortcut")
     #expect(Preferences(store: store).shortcut == .initial)
 }
 
-@MainActor @Test func settingsFitAndCaptureALocalKey() throws {
+@MainActor @Test func settingsFitAndCaptureALocalKey() async throws {
     _ = NSApplication.shared
     let (name, store) = temporaryPreferences()
     defer { store.removePersistentDomain(forName: name) }
@@ -39,7 +36,7 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     _ = panel.view
     let size = panel.preferredContentSize
     #expect(size.width >= 300 && size.width < 380)
-    #expect(size.height >= 270 && size.height < 500)
+    #expect(size.height >= 220 && size.height < 500)
     let window = NSWindow(contentRect: .init(origin: .zero, size: size), styleMask: .borderless,
                           backing: .buffered, defer: false)
     window.contentViewController = panel
@@ -50,23 +47,18 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     defer { panel.cancelShortcut() }
 
     // Only the test application's local recorder sees these events.
-    func key(_ code: Int, modifiers: NSEvent.ModifierFlags = []) throws {
+    func key(_ code: Int, modifiers: NSEvent.ModifierFlags = [], type: NSEvent.EventType = .keyDown) throws {
         NSApp.sendEvent(try #require(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+            with: type, location: .zero, modifierFlags: modifiers, timestamp: 0,
             windowNumber: window.windowNumber, context: nil, characters: "x", charactersIgnoringModifiers: "x",
             isARepeat: false, keyCode: UInt16(code))))
     }
 
-    if let folder = ProcessInfo.processInfo.environment["KEYMIC_PREVIEW"] {
+    func preview(_ prefix: String = "") throws {
+        guard let folder = ProcessInfo.processInfo.environment["KEYMIC_PREVIEW"] else { return }
+        window.setContentSize(panel.preferredContentSize)
+        window.contentView?.layoutSubtreeIfNeeded()
         let path = URL(fileURLWithPath: folder, isDirectory: true)
-        let icon = path.appendingPathComponent("KeyMic.icns")
-        if let appIcon = NSImage(contentsOf: icon) {
-            func applyIcon(_ node: NSView) {
-                if let image = node as? NSImageView, image.bounds.height == 43 { image.image = appIcon }
-                node.subviews.forEach(applyIcon)
-            }
-            applyIcon(panel.view)
-        }
         for (appearance, title) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             window.appearance = NSAppearance(named: appearance)
             window.backgroundColor = NSColor.windowBackgroundColor
@@ -79,15 +71,46 @@ private func temporaryPreferences() -> (String, UserDefaults) {
             let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: image)
             let data = try #require(image.representation(using: .png, properties: [:]))
-            try data.write(to: path.appendingPathComponent("settings-\(title).png"))
+            try data.write(to: path.appendingPathComponent("settings-\(prefix)\(title).png"))
         }
     }
 
+    func descendants(_ view: NSView) -> [NSView] {
+        [view] + view.subviews.flatMap(descendants)
+    }
+    let views = descendants(panel.view)
+    let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }
+    #expect(labels.first == "Shortcut")
+    let buttonTitles = views.compactMap { ($0 as? NSButton)?.title }
+    #expect(buttonTitles.contains("Quit"))
+    #expect(!buttonTitles.contains("Copy last text"))
+    let mode = try #require(views.compactMap { $0 as? NSSwitch }.first)
+    let choices = try #require(views.compactMap { $0 as? NSSegmentedControl }.first)
+    #expect(choices.segmentCount == 4)
+    #expect((0..<4).map { choices.label(forSegment: $0) } == ["Auto", "🇬🇧", "🇷🇺", "🇺🇦"])
+    try preview()
+    mode.state = .on
+    mode.sendAction(mode.action, to: mode.target)
+    #expect(Preferences(store: store).mode == .toggle)
+    for (index, language) in Language.allCases.enumerated() {
+        choices.selectedSegment = index
+        choices.sendAction(choices.action, to: choices.target)
+        #expect(Preferences(store: store).language == language)
+    }
+
     panel.startRecordingShortcut()
+    try preview("capture-")
     try key(kVK_ANSI_X)
+    try key(kVK_ANSI_X, type: .keyUp)
     #expect(registered.isEmpty)
     try key(kVK_F17, modifiers: .function)
-    #expect(registered.last?.display == "F17")
+    try key(kVK_F17, modifiers: .function, type: .keyUp)
+    // Speech integration tests can occupy the main actor during shortcut capture.
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while registered.isEmpty, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(registered.last?.display == "F17")
     panel.startRecordingShortcut()
     try key(kVK_Escape)
     #expect(registered.last?.display == "F17")
@@ -96,6 +119,36 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     try key(kVK_ANSI_X, modifiers: [.control, .option])
     #expect(settings.shortcut.display == "⌃⌥ X")
     #expect(registered.count == 3)
+    panel.startRecordingShortcut()
+    try key(kVK_ANSI_X)
+    try key(kVK_Space)
+    try key(kVK_Space, type: .keyUp)
+    #expect(settings.shortcut.display == "X + Space")
+    panel.startRecordingShortcut()
+    try key(kVK_Space)
+    try key(kVK_Space, type: .keyUp)
+    try key(kVK_Space)
+    #expect(settings.shortcut.display == "Space ×2")
+    panel.startRecordingShortcut()
+    try key(kVK_RightOption, modifiers: .option, type: .flagsChanged)
+    try key(kVK_RightOption, type: .flagsChanged)
+    try key(kVK_RightOption, modifiers: .option, type: .flagsChanged)
+    #expect(settings.shortcut.display == "R⌥ ×2")
+    panel.startRecordingShortcut()
+    try key(kVK_Shift, modifiers: .shift, type: .flagsChanged)
+    try key(kVK_Command, modifiers: [.shift, .command], type: .flagsChanged)
+    try key(kVK_Command, modifiers: .shift, type: .flagsChanged)
+    #expect(settings.shortcut.display == "L⇧ + L⌘")
+    panel.startRecordingShortcut()
+    let force = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "Use Force Click" })
+    #expect(!force.isHidden)
+    force.performClick(nil)
+    #expect(settings.shortcut == .forceClick)
+    #expect(registered.last == .forceClick)
+    #expect(Preferences(store: store).shortcut == .forceClick)
+    #expect(force.isHidden)
+    #expect(panel.preferredContentSize == size)
+    try preview("force-")
 }
 
 @MainActor @Test func completionSoundRequiresAnOptInAndPersists() {

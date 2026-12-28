@@ -168,3 +168,63 @@ private func draft(_ text: String) -> LiveText {
     #expect(editor.selections.isEmpty)
     #expect(await writer.cancel() == false)
 }
+
+/// A terminal can expose the cursor as a screen offset that changes on
+/// redraw or disappears between paints. Its buffer is not an editable string.
+@MainActor private final class TerminalPane: CaretDestination {
+    var focused = true
+    let canSelect = false
+    var usesScreenCoordinates = true
+    var selection: NSRange? = NSRange(location: 74, length: 0)
+    private(set) var received = ""
+
+    func text(in range: NSRange) -> String? { nil }
+    func select(_ range: NSRange) -> Bool { Issue.record("Selected terminal output"); return false }
+    func write(_ text: String, replacing expected: NSRange?) -> InsertionTarget.Outcome {
+        guard focused, selection == expected, (expected?.length ?? 0) == 0 else { return .focusChanged }
+        received += text
+        return .inserted
+    }
+}
+
+@MainActor @Test func rexContinuesAcrossSoftWrapsScrollAndMissingCursorReports() async {
+    let pane = TerminalPane()
+    let writer = await CaretWriter(pane)
+    var sentence = ""
+    for i in 1...150 {
+        sentence += " part " + String(i)
+        await writer.preview(LiveText(committed: sentence, visible: sentence + " draft"))
+        let offset = (74 + sentence.utf16.count) % 80
+        pane.selection = i.isMultiple(of: 7) ? nil : NSRange(location: offset, length: 0)
+    }
+    #expect(!writer.insertionStopped)
+    #expect(pane.received == sentence)
+    #expect(await writer.finish(sentence + ".") == .inserted)
+    #expect(pane.received == sentence + ".")
+}
+
+@MainActor @Test func terminalDoesNotFollowSelectionOrFocusChanges() async {
+    for changedField in [false, true] {
+        let pane = TerminalPane()
+        let writer = await CaretWriter(pane)
+        await writer.preview(LiveText(committed: "start", visible: "start"))
+        if changedField { pane.focused = false }
+        else { pane.selection = NSRange(location: 3, length: 5) }
+        await writer.preview(LiveText(committed: "start more", visible: "start more"))
+        #expect(writer.insertionStopped)
+        pane.focused = true
+        pane.selection = nil
+        #expect(await writer.finish("start more.") == .focusChanged)
+        #expect(pane.received == "start")
+    }
+}
+
+@MainActor @Test func nonTerminalReadOnlyRangesStillRequireTheOriginalCaret() async {
+    let pane = TerminalPane()
+    pane.usesScreenCoordinates = false
+    let writer = await CaretWriter(pane)
+    await writer.preview(LiveText(committed: "start", visible: "start"))
+    pane.selection = NSRange(location: 1, length: 0)
+    #expect(await writer.finish("start more.") == .focusChanged)
+    #expect(pane.received == "start")
+}

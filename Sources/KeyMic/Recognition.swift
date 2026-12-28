@@ -1,4 +1,5 @@
 import CTinyASR
+import Darwin
 import Foundation
 
 enum Language: String, CaseIterable, Sendable {
@@ -40,9 +41,11 @@ enum SpeechError: LocalizedError, Equatable {
 }
 
 struct WordStream {
-    struct Word: Decodable {
+    struct Word: Decodable, Equatable {
         let text: String
         let join: Bool?
+        let start: Double?
+        let end: Double?
     }
 
     private var text = ""
@@ -89,8 +92,20 @@ struct Recognizer: Sendable {
     private let threads = UInt32(min(4, ProcessInfo.processInfo.activeProcessorCount))
     private var vad: URL { models.appendingPathComponent("silero_vad.onnx") }
 
-    func loadModel() throws -> RecognitionModel {
-        try RecognitionModel(pack: models.appendingPathComponent("en-ru-uk.tzf"), vad: vad, threads: threads)
+    // Frequent full-context passes benefit from six native workers on M4 Pro.
+    // Avoid mixing core types on smaller Macs. Fall back to the file settings.
+    private static let phraseThreads: UInt32 = {
+        var cores: Int32 = 0
+        var size = MemoryLayout.size(ofValue: cores)
+        if sysctlbyname("hw.perflevel0.physicalcpu", &cores, &size, nil, 0) != 0 || cores < 1 {
+            cores = 4
+        }
+        return UInt32(min(6, Int(cores), ProcessInfo.processInfo.activeProcessorCount))
+    }()
+
+    func loadModel(appendOnly: Bool = false) throws -> RecognitionModel {
+        try RecognitionModel(pack: models.appendingPathComponent("en-ru-uk.tzf"), vad: vad,
+                             threads: appendOnly ? Self.phraseThreads : threads)
     }
 
     func transcribe(_ samples: [Float], language: Language, reusing loaded: RecognitionModel? = nil) throws -> Transcript {

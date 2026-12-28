@@ -16,6 +16,7 @@ final class InsertionTarget: CaretDestination {
     }
 
     nonisolated private let pid: pid_t
+    private let isRex: Bool
     private let window: AXUIElement?
     private let field: AXUIElement?
     nonisolated let trusted: Bool
@@ -24,6 +25,7 @@ final class InsertionTarget: CaretDestination {
 
     init(pid: pid_t) {
         self.pid = pid
+        isRex = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.superlogical.rex"
         trusted = AXIsProcessTrusted()
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.15)
@@ -36,7 +38,12 @@ final class InsertionTarget: CaretDestination {
 
     private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var result: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success else { return nil }
+        let status = AXUIElementCopyAttributeValue(element, name as CFString, &result)
+        // A busy terminal can time out during a repaint. Only retry reads.
+        if status == .cannotComplete {
+            return AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success ? result : nil
+        }
+        guard status == .success else { return nil }
         return result
     }
 
@@ -74,6 +81,14 @@ final class InsertionTarget: CaretDestination {
         return AXUIElementIsAttributeSettable(field, attribute as CFString, &result) == .success && result.boolValue
     }
 
+    // Rex also has ordinary editable controls, such as its search field.
+    // Only the paste-only terminal uses screen-relative offsets.
+    private(set) lazy var usesScreenCoordinates: Bool = {
+        guard isRex, let field else { return false }
+        let role = Self.attribute(field, kAXRoleAttribute) as? String
+        return role != kAXTextFieldRole && role != kAXComboBoxRole && !writable(kAXSelectedTextAttribute)
+    }()
+
     var canSelect: Bool { writable(kAXSelectedTextRangeAttribute) }
 
     private func rangeValue(_ range: NSRange) -> AXValue? {
@@ -98,8 +113,8 @@ final class InsertionTarget: CaretDestination {
     }
 
     func write(_ text: String, replacing expected: NSRange?) async -> Outcome {
-        guard !Task.isCancelled, !isSecure, focused, selection == expected else { return .focusChanged }
-        if let field {
+        guard !Task.isCancelled, !isSecure, focused, matchesSelection(selection, expected: expected, screenCoordinates: usesScreenCoordinates) else { return .focusChanged }
+        if !usesScreenCoordinates, let field {
             var settable = DarwinBoolean(false)
             let attribute = kAXSelectedTextAttribute as CFString
             let query = AXUIElementIsAttributeSettable(field, attribute, &settable)
@@ -153,7 +168,7 @@ final class InsertionTarget: CaretDestination {
               let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false)
         else { return .unavailable }
-        guard focused, selection == expected, !Task.isCancelled, isFrontmost, !IsSecureEventInputEnabled() else { return .focusChanged }
+        guard focused, matchesSelection(selection, expected: expected, screenCoordinates: usesScreenCoordinates), !Task.isCancelled, isFrontmost, !IsSecureEventInputEnabled() else { return .focusChanged }
         down.flags = modifiers
         up.flags = modifiers
         down.postToPid(pid)

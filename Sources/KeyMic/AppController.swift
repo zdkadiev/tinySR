@@ -12,12 +12,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let indicator: Indicator
     private var statusItem: NSStatusItem?
     private var gate = ShortcutGate()
+    private var awaitingAccessibility = false
     private var recording: Dictation?
     private var finishing: Dictation?
     private var meter: Task<Void, Never>?
     private var processing: Task<Void, Never>?
-    private var recent: String?
-    private var expiration: Task<Void, Never>?
 
     init(settings: Preferences = Preferences(), indicator: Indicator = Indicator(),
          capture: AudioCapture = AudioCapture(), shortcut: GlobalShortcut = GlobalShortcut(),
@@ -38,9 +37,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
         popover.contentViewController = panel
-        panel.onRecordShortcut = { [weak self] in self?.shortcut.unregister() }
+        panel.onRecordShortcut = { [weak self] in
+            self?.awaitingAccessibility = false
+            self?.shortcut.unregister()
+        }
         panel.onRegister = { [weak self] key in try self?.bind(key) }
-        panel.onCopy = { [weak self] in self?.copyRecent() }
 
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(appActivated),
@@ -49,6 +50,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                      NSWorkspace.sessionDidResignActiveNotification] {
             center.addObserver(self, selector: #selector(suspend), name: name, object: nil)
         }
+        SettingsPanel.requestAccessibility()
         do {
             try bind(settings.shortcut)
         } catch {
@@ -69,9 +71,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc private func appActivated() {
         recording?.appActivated()
         finishing?.appActivated()
+        retryShortcutIfTrusted()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        retryShortcutIfTrusted()
         if popover.isShown { panel.refresh() }
     }
 
@@ -81,10 +85,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
+    private func retryShortcutIfTrusted() {
+        guard awaitingAccessibility, AXIsProcessTrusted() else { return }
+        do {
+            try bind(settings.shortcut)
+            panel.showError(nil)
+        } catch {
+            panel.showError(error.localizedDescription)
+        }
+    }
+
     private func bind(_ key: Shortcut) throws {
         gate = ShortcutGate()
         setIcon("waveform", title: "KeyMic · \(key.display)")
-        try shortcut.register(key)
+        awaitingAccessibility = false
+        do {
+            try shortcut.register(key)
+        } catch GlobalShortcut.Failure.accessibility {
+            awaitingAccessibility = key == settings.shortcut
+            throw GlobalShortcut.Failure.accessibility
+        }
     }
 
     private func setIcon(_ symbol: String, title: String) {
@@ -172,7 +192,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         setIcon("record.circle.fill", title: "Recording · Click to discard")
                         indicator.ready()
                     } else {
-                        indicator.update(state.levels)
+                        indicator.update(state.levels, insertionStopped: session.insertionStopped)
                     }
                     if elapsed >= Double(SampleBuffer.limitSeconds)
                         || state.frames >= Recognizer.sampleRate * SampleBuffer.limitSeconds {
@@ -214,7 +234,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     return
                 }
                 try Task.checkCancellation()
-                remember(result.text)
                 let outcome = await active.deliver(result.text)
                 try Task.checkCancellation()
                 switch outcome {
@@ -222,8 +241,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     indicator.success(sound: settings.completionSound)
                 case .copied:
                     indicator.success(sound: settings.completionSound, copied: true)
-                case .focusChanged, .unavailable:
-                    indicator.show("Use Copy last text in KeyMic", symbol: "text.cursor", duration: .seconds(4))
+                case .focusChanged:
+                    indicator.show("Focus changed · Insertion stopped", symbol: "text.cursor")
+                case .unavailable:
+                    indicator.show("Couldn’t insert text", symbol: "exclamationmark.circle")
                 }
             } catch {
                 // Cleanup must survive cancellation of the processing task.
@@ -231,24 +252,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 if !Task.isCancelled { displayError(error) }
             }
         }
-    }
-
-    private func remember(_ text: String?) {
-        expiration?.cancel()
-        recent = text
-        panel.canCopy = text != nil
-        if text != nil {
-            expiration = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(120)) } catch { return }
-                self?.remember(nil)
-            }
-        }
-    }
-
-    private func copyRecent() {
-        guard let recent, Clipboard.copy(recent) else { return }
-        popover.performClose(nil)
-        indicator.show("Copied", symbol: "checkmark")
     }
 
     private func displayError(_ error: Error) {
@@ -285,8 +288,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc private func suspend() {
         discard()
         processing?.cancel()
-        remember(nil)
         indicator.hide()
+        shortcut.resetGesture()
         gate = ShortcutGate()
     }
 }

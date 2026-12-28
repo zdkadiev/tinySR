@@ -132,3 +132,62 @@ private func speechFile(voice: String, phrase: String) throws -> URL {
     #expect(editor.changes.joined() == result.text)
     #expect(editor.selections.isEmpty)
 }
+
+/// A long second sentence used to leave append-only fields at the first
+/// eight words until the next pause. Exercise the real decoder and text view.
+@MainActor @Test func longSentenceKeepsAdvancingWithoutACaret() async throws {
+    let phrase = """
+        Please open the project and run the tests. I want to make sure that when we start speaking \
+        for a longer period of time every word still appears in the editor even when the sentence \
+        has a lot of additional details and there are no pauses until the end of the thought.
+        """
+    let url = try speechFile(voice: "Samantha", phrase: phrase)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let audio = try SampleBuffer.read(url)
+    let (stream, continuation) = AsyncStream<[Float]>.makeStream()
+    let editor = LocalEditor("$ ", at: 2)
+    editor.reportsRange = false
+    editor.canSelect = false
+    let writer = await CaretWriter(editor)
+    let engine = Recognizer(models: testModels)
+    let task = Task.detached(priority: .userInitiated) {
+        try await engine.listen(to: stream, language: .automatic, reviseOnRelease: false) { update in
+            await writer.preview(update)
+        }
+    }
+    defer {
+        continuation.finish()
+        task.cancel()
+    }
+    let realtime = ProcessInfo.processInfo.environment["KEYMIC_REALTIME"] == "1"
+    let start = ContinuousClock.now
+    let chunk = Recognizer.sampleRate / 10
+    for offset in stride(from: 0, to: audio.count, by: chunk) {
+        let end = min(offset + chunk, audio.count)
+        if realtime {
+            let time = Double(end) / Double(Recognizer.sampleRate)
+            try await Task.sleep(until: start.advanced(by: .seconds(time)), clock: .continuous)
+        }
+        continuation.yield(Array(audio[offset..<end]))
+    }
+
+    // Leave the stream open. No result from finish() can satisfy these checks.
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while editor.changes.joined().split(separator: " ").count < 24 && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    let liveWords = editor.changes.joined().split(separator: " ").count
+    #expect(liveWords >= 24)
+    #expect(editor.changes.count >= 4)
+    if realtime { print("Append-only before release: \(liveWords) words, \(editor.changes.count) writes") }
+    writer.stopPreviews()
+    continuation.finish()
+    let result = try await task.value
+    #expect(await writer.finish(result.text) == .inserted)
+    #expect(editor.view.string == "$ " + result.text)
+    #expect(editor.changes.joined() == result.text)
+    #expect(editor.selections.isEmpty)
+    #expect(result.text.lowercased().contains("editor"))
+    #expect(result.text.lowercased().contains("thought"))
+    #expect(result.text.components(separatedBy: "Please open").count == 2)
+}

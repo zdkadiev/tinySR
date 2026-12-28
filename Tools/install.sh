@@ -16,7 +16,9 @@ require_idle_application
 mkdir -p "$HOME/Applications"
 stage="$(mktemp -d "$HOME/Applications/.KeyMic-XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
-ditto dist/KeyMic.app "$stage/KeyMic.app"
+source_app=dist/KeyMic.app
+if [[ "${1:-}" == --coreml ]]; then source_app=dist/gpu/KeyMic.app; fi
+ditto "$source_app" "$stage/KeyMic.app"
 codesign --verify --strict "$stage/KeyMic.app"
 # Launch Services can reopen the old process while the new bundle is staged.
 # Swapping a running app can leave old code in memory with new resources.
@@ -43,6 +45,6 @@ fi
 echo "Installed $destination"
 if [[ "$permission_change" == true ]]; then
     echo "KeyMic’s signing identity changed. macOS may still show the old permissions as enabled."
-    echo "If Auto-insert is unavailable, remove KeyMic in Privacy & Security > Accessibility and add $destination."
+    echo "If Accessibility is unavailable, remove KeyMic in Privacy & Security > Accessibility and add $destination."
     echo "In KeyMic, click Allow beside Microphone if prompted. See README.md for a targeted reset."
 fi

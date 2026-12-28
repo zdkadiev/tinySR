@@ -1,14 +1,41 @@
 import AppKit
 import Carbon.HIToolbox
 
-struct Shortcut: Codable, Equatable, Sendable {
-    let code: UInt16
-    let modifiers: UInt32
-    let key: String
+enum Shortcut: Codable, Equatable, Sendable {
+    struct Key: Codable, Equatable, Sendable {
+        let code: UInt16
+        let label: String
+    }
 
-    static let initial = Shortcut(code: UInt16(kVK_Space), modifiers: UInt32(optionKey), key: "Space")
+    case hotkey(code: UInt16, modifiers: UInt32, key: String)
+    case gesture(Key, Key)
+    case forceClick
+
+    static let initial = Shortcut.hotkey(code: UInt16(kVK_Space), modifiers: UInt32(optionKey), key: "Space")
+
+    static func restore(_ data: Data) -> Shortcut? {
+        struct Legacy: Decodable {
+            let code: UInt16
+            let modifiers: UInt32
+            let key: String
+        }
+        let decoder = JSONDecoder()
+        if let saved = try? decoder.decode(Shortcut.self, from: data) { return saved }
+        guard let old = try? decoder.decode(Legacy.self, from: data) else { return nil }
+        return .hotkey(code: old.code, modifiers: old.modifiers, key: old.key)
+    }
 
     var display: String {
+        switch self {
+        case .forceClick: return "Force Click"
+        case .gesture(let a, let b):
+            return a.code == b.code ? "\(a.label) ×2" : "\(a.label) + \(b.label)"
+        case .hotkey(_, let modifiers, let key):
+            return Self.hotkeyLabel(modifiers, key: key)
+        }
+    }
+
+    private static func hotkeyLabel(_ modifiers: UInt32, key: String) -> String {
         var prefix = ""
         if modifiers & UInt32(controlKey) != 0 { prefix += "⌃" }
         if modifiers & UInt32(optionKey) != 0 { prefix += "⌥" }
@@ -22,30 +49,31 @@ struct Shortcut: Codable, Equatable, Sendable {
         kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20
     ]
 
+    private static let names = [
+        kVK_Space: "Space", kVK_Return: "Return", kVK_Tab: "Tab", kVK_Delete: "Delete",
+        kVK_ForwardDelete: "⌦", kVK_LeftArrow: "←", kVK_RightArrow: "→",
+        kVK_DownArrow: "↓", kVK_UpArrow: "↑", kVK_Home: "Home", kVK_End: "End",
+        kVK_PageUp: "Page Up", kVK_PageDown: "Page Down", kVK_Escape: "Esc",
+        kVK_Command: "L⌘", kVK_RightCommand: "R⌘", kVK_Option: "L⌥", kVK_RightOption: "R⌥",
+        kVK_Control: "L⌃", kVK_RightControl: "R⌃", kVK_Shift: "L⇧", kVK_RightShift: "R⇧",
+        kVK_Function: "Fn", kVK_CapsLock: "Caps Lock", kVK_ANSI_KeypadEnter: "Enter"
+    ]
+
+    static func label(code: UInt16, characters: String?) -> String {
+        if let index = functionKeys.firstIndex(of: Int(code)) { return "F\(index + 1)" }
+        if let name = names[Int(code)] { return name }
+        if let characters, !characters.isEmpty { return characters.uppercased() }
+        return "Key \(code)"
+    }
+
     static func recorded(code: UInt16, flags: NSEvent.ModifierFlags, characters: String?) -> Shortcut? {
         var mask: UInt32 = 0
         if flags.contains(.control) { mask |= UInt32(controlKey) }
         if flags.contains(.option) { mask |= UInt32(optionKey) }
         if flags.contains(.shift) { mask |= UInt32(shiftKey) }
         if flags.contains(.command) { mask |= UInt32(cmdKey) }
-        let number = Int(code)
-        if let index = functionKeys.firstIndex(of: number) {
-            return Shortcut(code: code, modifiers: mask, key: "F\(index + 1)")
-        }
-        // Unmodified typing and the paste shortcut must always reach the focused app.
-        guard mask & UInt32(optionKey | controlKey | cmdKey) != 0,
-              number != kVK_Escape,
-              !(mask == UInt32(cmdKey) && [kVK_ANSI_V, kVK_ANSI_C, kVK_ANSI_X, kVK_ANSI_Q].contains(number))
-        else { return nil }
-
-        let names = [
-            kVK_Space: "Space", kVK_Return: "Return", kVK_Tab: "Tab", kVK_Delete: "Delete",
-            kVK_ForwardDelete: "⌦", kVK_LeftArrow: "←", kVK_RightArrow: "→",
-            kVK_DownArrow: "↓", kVK_UpArrow: "↑", kVK_Home: "Home", kVK_End: "End",
-            kVK_PageUp: "Page Up", kVK_PageDown: "Page Down"
-        ]
-        guard let label = names[number] ?? characters?.uppercased(), !label.isEmpty else { return nil }
-        return Shortcut(code: code, modifiers: mask, key: label)
+        guard mask != 0 || functionKeys.contains(Int(code)) else { return nil }
+        return .hotkey(code: code, modifiers: mask, key: label(code: code, characters: characters))
     }
 }
 
@@ -68,14 +96,36 @@ struct ShortcutGate {
     }
 }
 
+/// Only one trigger per physical click, even when pressure oscillates around stage 2.
+struct ForceClickTracker {
+    private var armed = true
+    private var pressed = false
+
+    mutating func update(stage: Int) -> Bool? {
+        if stage == 0 { armed = true }
+        if stage == 2, armed {
+            armed = false
+            pressed = true
+            return true
+        }
+        if stage < 2, pressed {
+            pressed = false
+            return false
+        }
+        return nil
+    }
+}
+
 @MainActor
 final class GlobalShortcut {
     enum Failure: LocalizedError {
+        case accessibility
         case occupied
         case registration(OSStatus)
 
         var errorDescription: String? {
             switch self {
+            case .accessibility: "Enable Accessibility to use this shortcut."
             case .occupied: "That shortcut is in use. Try another."
             case .registration(let status): "Shortcut unavailable (\(status)). Choose another."
             }
@@ -85,23 +135,58 @@ final class GlobalShortcut {
     private static let signature: OSType = 0x4B4D4943 // KMIC
     private var handler: EventHandlerRef?
     private var registration: EventHotKeyRef?
+    private var gestureTap: GestureTap?
+    private var pressureMonitor: Any?
+    private var pressure = ForceClickTracker()
     private var generation: UInt32 = 0
     var onEvent: ((Bool) -> Void)?
 
     func register(_ shortcut: Shortcut) throws {
-        if handler == nil { try installHandler() }
         unregister()
         generation &+= 1
+        let current = generation
+        switch shortcut {
+        case .forceClick:
+            pressureMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.pressure, .leftMouseUp]) { [weak self] event in
+                guard let self, self.generation == current, self.pressureMonitor != nil else { return }
+                let stage = event.type == .pressure && event.phase != .cancelled ? event.stage : 0
+                if let down = self.pressure.update(stage: stage) { self.onEvent?(down) }
+            }
+            guard pressureMonitor != nil else { throw Failure.registration(OSStatus(eventNotHandledErr)) }
+        case .gesture(let first, let second):
+            let tap = GestureTap(first: first.code, second: second.code) { [weak self] down in
+                guard let self, self.generation == current, self.gestureTap != nil else { return }
+                self.onEvent?(down)
+            }
+            try tap.install()
+            gestureTap = tap
+        case .hotkey(let code, let modifiers, _):
+            try registerHotkey(code, modifiers: modifiers)
+        }
+    }
+
+    private func registerHotkey(_ code: UInt16, modifiers: UInt32) throws {
+        if handler == nil { try installHandler() }
         let identifier = EventHotKeyID(signature: Self.signature, id: generation)
         let result = RegisterEventHotKey(
-            UInt32(shortcut.code), shortcut.modifiers, identifier, GetApplicationEventTarget(),
+            UInt32(code), modifiers, identifier, GetApplicationEventTarget(),
             OptionBits(kEventHotKeyExclusive), &registration
         )
         if result == eventHotKeyExistsErr { throw Failure.occupied }
         if result != noErr { throw Failure.registration(result) }
     }
 
+    func resetGesture() {
+        pressure = ForceClickTracker()
+        gestureTap?.reset()
+    }
+
     func unregister() {
+        if let pressureMonitor { NSEvent.removeMonitor(pressureMonitor) }
+        pressureMonitor = nil
+        pressure = ForceClickTracker()
+        gestureTap?.invalidate()
+        gestureTap = nil
         if let registration { UnregisterEventHotKey(registration) }
         registration = nil
     }

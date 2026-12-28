@@ -43,6 +43,7 @@ final class Indicator {
     private let label = NSTextField(labelWithString: "")
     private let glyph = NSImageView()
     private var pending: Task<Void, Never>?
+    private var interruption: NSTextField?
     private var completionSound: NSSound?
     var environmentOverride: DropletEnvironment? { didSet { refresh() } }
 
@@ -84,6 +85,7 @@ final class Indicator {
 
     func recording(preparing: Bool = false) {
         pending?.cancel()
+        clearInterruption()
         completionSound?.stop()
         panel.setAccessibilityLabel(preparing ? "Starting microphone" : "Recording")
         position(surface, size: DropletView.size)
@@ -107,12 +109,37 @@ final class Indicator {
         renderer.ready()
     }
 
-    func update(_ levels: SpeechLevels) {
+    func update(_ levels: SpeechLevels, insertionStopped: Bool = false) {
         renderer.update(levels)
+        guard insertionStopped, phase.recording, interruption == nil else { return }
+        let warning = NSTextField(labelWithString: "Insertion stopped")
+        warning.textColor = .systemOrange
+        warning.backgroundColor = .black
+        warning.drawsBackground = true
+        warning.alignment = .center
+        let width = ceil(warning.intrinsicContentSize.width) + 18
+        warning.frame = NSRect(x: (surface.bounds.width - width) / 2, y: surface.bounds.height + 2,
+                               width: width, height: 19)
+        var frame = panel.frame
+        frame.size.height += 24
+        panel.setFrame(frame, display: true)
+        surface.addSubview(warning)
+        interruption = warning
+        panel.setAccessibilityLabel("Recording · Insertion stopped")
+    }
+
+    private func clearInterruption() {
+        guard let interruption else { return }
+        interruption.removeFromSuperview()
+        self.interruption = nil
+        var frame = panel.frame
+        frame.size = DropletView.size
+        panel.setFrame(frame, display: false)
     }
 
     func processing() {
         guard phase.recording else { return }
+        clearInterruption()
         panel.setAccessibilityLabel("Transcribing")
         renderer.process()
     }
@@ -131,6 +158,7 @@ final class Indicator {
 
     func cancel() {
         guard phase.active else { return }
+        clearInterruption()
         dismiss(after: renderer.finish(success: false))
     }
 
@@ -150,6 +178,7 @@ final class Indicator {
     func hide() {
         pending?.cancel()
         pending = nil
+        clearInterruption()
         renderer.stop()
         completionSound?.stop()
         panel.orderOut(nil)

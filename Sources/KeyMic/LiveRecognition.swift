@@ -7,6 +7,87 @@ struct LiveText: Equatable, Sendable {
     let visible: String
 }
 
+/// In an append-only editor a sent phrase cannot be taken back. Match the last
+/// sent word by audio time, since a re-decode can split, merge or drop words
+/// before it and a delayed sentence commit can cover less than we already sent.
+private struct LivePhrases {
+    typealias Word = WordStream.Word
+    private var previous: [Word] = []
+    private var lastSent: Word?
+
+    mutating func preview(_ open: [Word]) -> [Word] {
+        // Changes to the speculative stream tail alone are not new evidence.
+        guard open != previous else { return [] }
+        defer { previous = open }
+        let current = remaining(open)
+        let prior = remaining(previous)
+        // A terminal cannot revise text. Keep one word of context while
+        // both passes agree closely, or three once a boundary moves.
+        var count = 0
+        var stable = true
+        for (word, earlier) in zip(current, prior) {
+            guard word.text == earlier.text, word.join == earlier.join,
+                  let end = word.end, let oldEnd = earlier.end,
+                  abs(end - oldEnd) <= 0.32 else { break }
+            // Repeated words and short restarts make the alignment ambiguous.
+            let recent = current.prefix(count).suffix(2)
+            if let start = word.start, let oldStart = earlier.start,
+               !recent.contains(where: { normalized($0) == normalized(word) }) {
+                // TinyASR timestamps advance in 40 ms frames. Allow two
+                // frames of jitter in either edge and in the duration.
+                stable = stable && count + 1 < prior.count
+                    && abs(start - oldStart) < 0.1 && abs(end - oldEnd) < 0.1
+                    && abs((end - start) - (oldEnd - oldStart)) < 0.1
+            } else {
+                stable = false
+            }
+            guard current.count - count > (stable ? 1 : 3) else { break }
+            count += 1
+        }
+        guard count >= 2 else { return [] }
+        let phrase = Array(current.prefix(count))
+        lastSent = phrase.last
+        return phrase
+    }
+
+    mutating func commit(_ words: [Word]) -> [Word] {
+        let rest = remaining(words)
+        previous = []
+        if let end = lastSent?.end, let committedEnd = words.last?.end, committedEnd >= end - 0.12 {
+            lastSent = nil
+        }
+        return Array(rest)
+    }
+
+    private func normalized(_ word: Word) -> String {
+        word.text.trimmingCharacters(in: .punctuationCharacters).lowercased()
+    }
+
+    private func remaining(_ words: [Word]) -> ArraySlice<Word> {
+        guard let lastSent, let end = lastSent.end else { return words[...] }
+        if let start = words.first?.start, start > end + 0.12 { return words[...] }
+        if let start = lastSent.start, let final = words.last?.end, final < start - 0.12 { return [] }
+
+        // Prefer a nearby occurrence of the same word, even if its punctuation
+        // changed. A repeated word elsewhere in the sentence must not match.
+        let anchor = normalized(lastSent)
+        var closest: Int?
+        var distance = 0.48
+        for (index, word) in words.enumerated() {
+            guard let time = word.end, abs(time - end) <= distance, normalized(word) == anchor else { continue }
+            closest = index
+            distance = abs(time - end)
+        }
+        if let closest { return words.dropFirst(closest + 1) }
+        // If the word itself changed, use its audio boundary, never a character
+        // count or a guessed deletion in the destination.
+        return words.drop { word in
+            guard let start = word.start, let stop = word.end else { return false }
+            return (start + stop) * 0.5 <= end
+        }
+    }
+}
+
 struct LiveWords {
     private struct Event: Decodable {
         enum Kind: String, Decodable { case commit, partial, replace, eou }
@@ -16,8 +97,13 @@ struct LiveWords {
         let tail: [WordStream.Word]?
     }
 
+    private var phrases: LivePhrases?
     private var confirmed = WordStream()
     private var current = LiveText(committed: "", visible: "")
+
+    init(appendOnly: Bool = false) {
+        if appendOnly { phrases = LivePhrases() }
+    }
 
     mutating func consume(_ data: Data) throws -> LiveText? {
         let events = try JSONDecoder().decode([Event].self, from: data)
@@ -25,13 +111,26 @@ struct LiveWords {
         for event in events {
             switch event.type {
             case .commit, .replace:
-                if event.type == .replace { confirmed = WordStream() }
-                confirmed.append(event.words ?? [])
+                if event.type == .replace {
+                    guard phrases == nil else { continue }
+                    confirmed = WordStream()
+                }
+                let words = event.words ?? []
+                confirmed.append(phrases?.commit(words) ?? words)
                 let text = confirmed.singleLine
                 next = LiveText(committed: text, visible: text)
             case .partial:
+                let open = event.open ?? []
+                if let phrase = phrases?.preview(open) {
+                    if !phrase.isEmpty {
+                        confirmed.append(phrase)
+                        let text = confirmed.singleLine
+                        next = LiveText(committed: text, visible: text)
+                    }
+                    continue
+                }
                 var draft = confirmed
-                draft.append(event.open ?? [])
+                draft.append(open)
                 draft.append(event.tail ?? [])
                 next = LiveText(committed: next.committed, visible: draft.singleLine)
             case .eou:
@@ -51,14 +150,16 @@ private final class LiveDecoder {
     let model: RecognitionModel
     let language: Language
     private let session: OpaquePointer
-    private var words = LiveWords()
+    private var words: LiveWords
 
-    init(model: RecognitionModel, language: Language) throws {
+    init(model: RecognitionModel, language: Language, appendOnly: Bool) throws {
         self.model = model
         self.language = language
         var error = [CChar](repeating: 0, count: 512)
-        // Keep live previews inexpensive. TinyASR still uses its full beam for sentence endings.
-        let lowCPU: Int32 = 1
+        words = LiveWords(appendOnly: appendOnly)
+        // Irreversible phrases need consecutive full-context beam results.
+        // Revisable fields get cheaper previews and a full pass at release.
+        let lowCPU: Int32 = appendOnly ? 0 : 1
         guard let session = tinyasr_session_new(model.handle, language.rawValue, nil, 0, lowCPU, &error, 512) else {
             throw SpeechError.model(Recognizer.message(error))
         }
@@ -87,6 +188,7 @@ private final class LiveDecoder {
 
     private func consume(_ pointer: UnsafePointer<CChar>?) throws -> LiveText? {
         guard let pointer else { throw SpeechError.model("Streaming stopped") }
+        if strcmp(pointer, "[]") == 0 { return nil }
         return try words.consume(Data(bytes: pointer, count: strlen(pointer)))
     }
 }
@@ -101,14 +203,19 @@ extension Recognizer {
     ) async throws -> Transcript {
         var samples = [Float]()
         var decoder: LiveDecoder?
-        var sent = 0
+        var replayStart = 0
+        var received = 0
         let detectionInterval = Self.sampleRate * 2 / 5
         var nextDetection = 2 * detectionInterval
         var firstVoiceAt: Int?
         for await chunk in input {
             try Task.checkCancellation()
-            samples.append(contentsOf: chunk)
-            if decoder == nil {
+            received += chunk.count
+            let starting = decoder == nil
+            if reviseOnRelease || decoder?.hasCommittedText != true {
+                samples.append(contentsOf: chunk)
+            }
+            if starting {
                 var selected = language
                 if selected == .automatic {
                     guard samples.count >= nextDetection else { continue }
@@ -119,7 +226,7 @@ extension Recognizer {
                         guess = try detect(in: Array(samples.suffix(3 * Self.sampleRate)))
                     } catch SpeechError.noSpeech {
                         // Do not replay minutes of leading silence when speech begins.
-                        if firstVoiceAt == nil { sent = max(0, samples.count - Self.sampleRate) }
+                        if firstVoiceAt == nil { replayStart = max(0, samples.count - Self.sampleRate) }
                         continue
                     }
                     let onset = firstVoiceAt ?? samples.count
@@ -129,20 +236,23 @@ extension Recognizer {
                     }
                     selected = guess.language
                 }
-                decoder = try LiveDecoder(model: loadModel(), language: selected)
+                let model = try loadModel(appendOnly: !reviseOnRelease)
+                decoder = try LiveDecoder(model: model, language: selected, appendOnly: !reviseOnRelease)
             }
             guard let decoder else { continue }
-            let update = try decoder.push(samples[sent...])
-            sent = samples.count
+            let update = try decoder.push(starting ? samples[replayStart...] : chunk[...])
+            // Once an append-only phrase is published, finish must use the same
+            // session. Retaining a second copy of the recording no longer helps.
+            if !reviseOnRelease, decoder.hasCommittedText, !samples.isEmpty { samples = [] }
             if let update {
                 try Task.checkCancellation()
                 await onUpdate(update)
             }
         }
         try Task.checkCancellation()
-        guard samples.count >= Self.sampleRate / 5 else { throw SpeechError.noSpeech }
+        guard received >= Self.sampleRate / 5 else { throw SpeechError.noSpeech }
         if let decoder, !reviseOnRelease, decoder.hasCommittedText {
-            // A terminal can't revise a committed sentence. Keep that exact prefix.
+            // A terminal can't revise an earlier phrase. Keep that exact prefix.
             return try decoder.finish()
         }
         // A short clip can end before language detection. Recheck the full recording

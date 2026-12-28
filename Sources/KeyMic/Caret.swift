@@ -27,9 +27,20 @@ protocol CaretDestination: AnyObject, Sendable {
     var focused: Bool { get async }
     var selection: NSRange? { get async }
     var canSelect: Bool { get async }
+    var usesScreenCoordinates: Bool { get async }
     func text(in range: NSRange) async -> String?
     func select(_ range: NSRange) async -> Bool
     func write(_ text: String, replacing selection: NSRange?) async -> InsertionTarget.Outcome
+}
+
+extension CaretDestination {
+    var usesScreenCoordinates: Bool { false }
+
+    /// The empty cursor of a terminal can move when the screen reflows.
+    /// A nonempty selection must always be checked exactly.
+    func matchesSelection(_ actual: NSRange?, expected: NSRange?, screenCoordinates: Bool) -> Bool {
+        actual == expected || (screenCoordinates && (actual?.length ?? 0) == 0 && (expected?.length ?? 0) == 0)
+    }
 }
 
 @MainActor
@@ -46,11 +57,13 @@ final class CaretWriter {
         self.destination = destination
         anchor = await destination.selection
         let selectable = await destination.canSelect
-        canRevise = anchor?.length == 0 && selectable
+        let screenCoordinates = await destination.usesScreenCoordinates
+        canRevise = !screenCoordinates && anchor?.length == 0 && selectable
     }
 
     /// Keep a user's pre-existing selection intact until the final result.
     var canStream: Bool { (anchor?.length ?? 0) == 0 }
+    var insertionStopped: Bool { blocked != nil }
 
     func preview(_ update: LiveText) async {
         guard accepting, blocked == nil, canStream else { return }
@@ -96,14 +109,16 @@ final class CaretWriter {
 
     private func apply(_ next: String) async -> InsertionTarget.Outcome {
         if let blocked { return blocked }
-        let expected = expectedSelection
-        guard await destination.focused, await destination.selection == expected else {
+        guard await destination.focused else { return stop(.focusChanged) }
+        let selection = await destination.selection
+        let screenCoordinates = await destination.usesScreenCoordinates
+        guard destination.matchesSelection(selection, expected: expectedSelection, screenCoordinates: screenCoordinates) else {
             return stop(.focusChanged)
         }
         if next == written { return .inserted }
 
         let edit = CaretEdit(start: anchor?.location ?? 0, from: written, to: next)
-        var selected = expected
+        var selected = selection
         if canRevise, let anchor, !written.isEmpty {
             let owned = NSRange(location: anchor.location, length: written.utf16.count)
             if let actual = await destination.text(in: owned), !actual.utf16.elementsEqual(written.utf16) {
@@ -112,7 +127,7 @@ final class CaretWriter {
         }
         if edit.range.length > 0 {
             // Without a verifiable range (for example a terminal), commits only append.
-            guard canRevise, let expected, await destination.focused, await destination.selection == expected,
+            guard canRevise, let expected = selection, await destination.focused, await destination.selection == expected,
                   await destination.select(edit.range) else { return stop(.focusChanged) }
             selected = edit.range
             guard await destination.focused, await destination.selection == selected,
@@ -123,7 +138,7 @@ final class CaretWriter {
             }
         }
         guard blocked == nil, !Task.isCancelled else {
-            if edit.range.length > 0, let expected { await restoreSelection(from: edit.range, to: expected) }
+            if edit.range.length > 0, let selection { await restoreSelection(from: edit.range, to: selection) }
             return stop(.focusChanged)
         }
         let result = await destination.write(edit.replacement, replacing: selected)
@@ -132,7 +147,7 @@ final class CaretWriter {
             written = next
             if result == .pasted { pendingPaste = .now.advanced(by: .milliseconds(90)) }
         case .copied, .unavailable, .focusChanged:
-            if edit.range.length > 0, let expected { await restoreSelection(from: edit.range, to: expected) }
+            if edit.range.length > 0, let selection { await restoreSelection(from: edit.range, to: selection) }
             return stop(result)
         }
         return result
