@@ -185,6 +185,13 @@ final class DropletRenderer {
             }
         }
         tint(layers.color, frames)
+        if !layers.swirl.isHidden {
+            let hot = OKLCH(0.69, 0.26, 7 + 18 * sin(seed)).color
+            let cool = OKLCH(0.62, 0.26, 282 + 23 * cos(seed)).color
+            tint(layers.swirl, frames.map { [$0[0], hot, $0[1], cool, $0[2], $0[0]] })
+        } else {
+            layers.swirl.removeAnimation(forKey: "colors")
+        }
         tint(layers.halo, frames.map {
             [$0[0], $0[1], $0[2].copy(alpha: 0.68)!, $0[0].copy(alpha: 0.13)!, $0[0].copy(alpha: 0)!]
         })
@@ -195,16 +202,22 @@ final class DropletRenderer {
         // Convergence gets its own origin at key release to avoid a jump.
         let moving = !environment.reduceMotion
         let detailed = moving && !environment.lowPower && !environment.reduceTransparency
-        let breath = 4.2 + 0.6 * sin(seed)
+        scheduleBreathing(moving: moving)
+        let breath = 3.2 + 0.45 * sin(seed)
         for edge in [layers.mask, layers.rim] {
             loop(edge, "path", DropletGeometry.contours, breath, enabled: moving)
         }
-        loop(layers.wave, "path", DropletGeometry.waves, 2.9 + 0.34 * cos(seed), enabled: moving)
+        loop(layers.wave, "path", DropletGeometry.waves, 1.85 + 0.34 * cos(seed), enabled: moving)
+        loop(layers.wave, "fillColor", layers.warmCurrent, 3.1 + 0.4 * cos(seed), enabled: moving)
+        loop(layers.current, "path", DropletGeometry.waves, 2.47 + 0.35 * sin(seed), enabled: detailed)
+        loop(layers.current, "fillColor", layers.coolCurrent, 4.7 + 0.6 * sin(seed), enabled: detailed)
+        loop(layers.current, "transform.rotation.z", [0.0, -2 * Double.pi], 5.2 + sin(seed), enabled: detailed)
+        loop(layers.swirl, "transform.rotation.z", [0.0, 2 * Double.pi], 3.9 + cos(seed), enabled: detailed)
         loop(layers.flames, "path", DropletGeometry.flames, 2.4 + 0.32 * sin(seed), enabled: moving)
         loop(layers.sparks, "path", DropletGeometry.flames, 1.78 + 0.26 * cos(seed), enabled: detailed)
         loop(layers.arcs, "path", DropletGeometry.prominences, 4.3 + 0.56 * cos(seed), enabled: detailed)
         loop(layers.surface, "transform.rotation.z", [0.0, 2 * Double.pi], 16 + 4 * sin(seed), enabled: detailed)
-        loop(layers.wisps, "transform.rotation.z", [0.0, -2 * Double.pi], 12 + 3 * cos(seed), enabled: detailed)
+        loop(layers.wisps, "transform.rotation.z", [0.0, -2 * Double.pi], 8 + 2 * cos(seed), enabled: detailed)
         let start = [CGPoint(x: 0.05, y: 0.85), CGPoint(x: 0.02, y: 0.4), CGPoint(x: 0.16, y: 0.72)]
         let end = [CGPoint(x: 0.95, y: 0.15), CGPoint(x: 0.84, y: 0.5), CGPoint(x: 1, y: 0.69)]
         loop(layers.color, "startPoint", start + [start[0]], 6.7 + sin(seed), enabled: detailed)
@@ -214,6 +227,28 @@ final class DropletRenderer {
         loop(layers.color, "locations", stops, 1.7, enabled: flow, origin: processingStart)
         loop(layers.heart, "opacity", [0.0, 0.19, 0.52, 0.17, 0.0], 1.7, enabled: flow, origin: processingStart)
         layers.heart.opacity = phase == .processing && !moving ? 0.45 : 0
+    }
+
+    /// Energy starts at the heart, reaches the liquid boundary and only
+    /// then blooms into the surrounding light. The independent orbits keep
+    /// the two currents crossing even when the microphone is silent.
+    private func scheduleBreathing(moving: Bool) {
+        let period = 2.38 + 0.38 * sin(seed * 1.3)
+        let origin = start - seed - 1
+        let pulse = [0.0, 0.09, 0.38, 0.8, 1, 0.91, 0.69, 0.45, 0.25, 0.08, 0]
+        loop(layers.core, "transform.scale", pulse.map { 0.54 + 0.88 * $0 }, period,
+             enabled: moving, origin: origin)
+        for layer in [layers.liquid, layers.rim] {
+            loop(layer, "transform.scale", pulse.map { 0.93 + 0.15 * $0 }, period,
+                 enabled: moving, origin: origin + 0.16)
+        }
+        loop(layers.halo, "transform.scale", pulse.map { 0.73 + 0.27 * $0 }, period,
+             enabled: moving && !layers.halo.isHidden, origin: origin + 0.31)
+        let orbit = (0...20).map { i in
+            let t = Double(i) * .pi / 10
+            return CGPoint(x: 48 + 3.8 * sin(t), y: 48 + 3.3 * sin(2 * t + seed))
+        }
+        loop(layers.core, "position", orbit, 3.7 + 0.57 * cos(seed), enabled: moving)
     }
 
     private func loop(_ layer: CALayer, _ key: String, _ values: [Any], _ duration: Double, enabled: Bool,

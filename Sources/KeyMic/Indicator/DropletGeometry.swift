@@ -16,7 +16,7 @@ import Foundation
     static let contours = cycle { phase in
         let path = CGMutablePath()
         func radius(_ a: Double) -> Double {
-            18.8 + 0.7 * sin(phase) + 0.6 * sin(3 * a + phase) + 0.38 * cos(5 * a - 2 * phase)
+            19.2 + 0.9 * sin(phase) + 1.05 * sin(3 * a + phase) + 0.5 * cos(5 * a - 2 * phase)
         }
         let step = Double.pi / 6
         path.move(to: polar(0, radius(0)))
@@ -67,15 +67,15 @@ import Foundation
     }
 
     static let waves = cycle { phase in
-        let rise = 7 * sin(phase), fall = 6 * cos(phase)
+        let rise = 9 * sin(phase), fall = 8 * cos(phase)
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: 22, y: 51 + fall))
-        path.addCurve(to: CGPoint(x: 74, y: 45 + rise),
-                      control1: CGPoint(x: 41 + rise, y: 28 - fall),
-                      control2: CGPoint(x: 54 + fall, y: 69 + rise))
-        path.addCurve(to: CGPoint(x: 22, y: 51 + fall),
-                      control1: CGPoint(x: 53 + fall, y: 58 + rise),
-                      control2: CGPoint(x: 43 + rise, y: 37 - fall))
+        path.move(to: CGPoint(x: 21, y: 48 + fall))
+        path.addCurve(to: CGPoint(x: 75, y: 48 - rise),
+                      control1: CGPoint(x: 35 + rise, y: 14 + 1.5 * fall),
+                      control2: CGPoint(x: 58 + fall, y: 82 + 1.6 * rise))
+        path.addCurve(to: CGPoint(x: 21, y: 48 + fall),
+                      control1: CGPoint(x: 50 + fall, y: 37 + 1.8 * rise),
+                      control2: CGPoint(x: 43 + rise, y: 58 - 1.7 * fall))
         path.closeSubpath()
         return path
     }

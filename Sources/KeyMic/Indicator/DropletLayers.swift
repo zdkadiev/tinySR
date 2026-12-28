@@ -17,13 +17,24 @@ struct DropletLayers {
     let liquid = CALayer()
     let mask = CAShapeLayer()
     let color = CAGradientLayer()
+    let swirl = CAGradientLayer()
     let wave = CAShapeLayer()
+    let current = CAShapeLayer()
     let surface = CALayer()
     let core = CAGradientLayer()
     let heart = CAGradientLayer()
     let rim = CAShapeLayer()
+    let coolCurrent: [CGColor]
+    let warmCurrent: [CGColor]
 
     init() {
+        let cyan = OKLCH(0.87, 0.18, 194).color.copy(alpha: 0.72)!
+        let iris = OKLCH(0.70, 0.23, 292).color.copy(alpha: 0.8)!
+        let pink = OKLCH(0.70, 0.27, 351).color.copy(alpha: 0.74)!
+        let amber = OKLCH(0.87, 0.19, 84).color.copy(alpha: 0.78)!
+        let ice = NSColor.white.withAlphaComponent(0.65).cgColor
+        coolCurrent = [cyan, ice, iris, cyan]
+        warmCurrent = [pink, amber, ice, pink]
         let bounds = DropletGeometry.bounds
         root.bounds = bounds
         root.isHidden = true
@@ -37,7 +48,7 @@ struct DropletLayers {
             layer.frame = bounds
             corona.addSublayer(layer)
         }
-        for layer in [color, surface, wave, core] {
+        for layer in [color, swirl, surface, current, wave, core] {
             layer.frame = bounds
             liquid.addSublayer(layer)
         }
@@ -71,21 +82,31 @@ struct DropletLayers {
         mask.path = DropletGeometry.contours[0]
         rim.path = mask.path
         rim.fillColor = nil
-        color.frame = DropletGeometry.disk.insetBy(dx: -2, dy: -2)
+        color.frame = DropletGeometry.disk.insetBy(dx: -4, dy: -4)
         color.startPoint = CGPoint(x: 0.05, y: 0.85)
         color.endPoint = CGPoint(x: 0.95, y: 0.15)
         color.locations = [0, 0.5, 1]
+        swirl.type = .conic
+        swirl.frame = color.frame
+        swirl.startPoint = CGPoint(x: 0.5, y: 0.5)
+        swirl.endPoint = CGPoint(x: 1, y: 0.5)
+        swirl.opacity = 0.84
         surface.frame = color.frame
         surface.contents = Plasma.surface
-        surface.opacity = 0.72
+        surface.opacity = 0.14
+        current.path = DropletGeometry.waves[4]
+        current.fillColor = coolCurrent[0]
+        current.strokeColor = white.withAlphaComponent(0.76).cgColor
+        current.lineWidth = 0.48
         wave.path = DropletGeometry.waves[0]
-        wave.fillColor = lemon.withAlphaComponent(0.4).cgColor
-        wave.strokeColor = white.withAlphaComponent(0.48).cgColor
+        wave.fillColor = warmCurrent[0]
+        wave.strokeColor = white.withAlphaComponent(0.85).cgColor
         wave.lineWidth = 0.42
-        core.colors = [white.cgColor, lemon.cgColor, gold.withAlphaComponent(0.89).cgColor,
-                       orange.withAlphaComponent(0.23).cgColor, gold.withAlphaComponent(0.64).cgColor,
-                       lemon.cgColor]
-        core.locations = [0, 0.12, 0.235, 0.33, 0.38, 0.43]
+        core.frame = DropletGeometry.disk
+        core.colors = [white.cgColor, white.withAlphaComponent(0.98).cgColor,
+                       lemon.withAlphaComponent(0.88).cgColor, gold.withAlphaComponent(0.33).cgColor,
+                       orange.withAlphaComponent(0).cgColor]
+        core.locations = [0, 0.13, 0.35, 0.68, 1]
         heart.colors = [white.cgColor, lemon.withAlphaComponent(0.9).cgColor,
                         gold.withAlphaComponent(0.42).cgColor, orange.withAlphaComponent(0).cgColor]
         heart.locations = [0, 0.29, 0.55, 1]
@@ -99,15 +120,17 @@ struct DropletLayers {
         halo.isHidden = solid
         arcs.isHidden = simple
         sparks.isHidden = simple
+        current.isHidden = simple
+        swirl.isHidden = simple
         surface.isHidden = simple
         wisps.isHidden = simple
         rim.strokeColor = environment.increaseContrast && !environment.dark
             ? NSColor.black.cgColor : NSColor(srgbRed: 1, green: 0.98, blue: 0.73, alpha: 0.92).cgColor
-        rim.lineWidth = environment.increaseContrast ? 1.5 : 0.75
+        rim.lineWidth = environment.increaseContrast ? 1.5 : 0.55
     }
 
     func setScale(_ scale: CGFloat) {
-        for layer in [mask, wave, flames, arcs, sparks, rim] { layer.contentsScale = scale }
+        for layer in [mask, wave, current, flames, arcs, sparks, rim] { layer.contentsScale = scale }
     }
 
     func removeAnimations() {

@@ -177,3 +177,31 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
     #expect(abs(first - second) > 0.1)
     droplet.stop()
 }
+
+@MainActor @Test func lightBreathesFromTheCenterBeforeItReachesTheCorona() throws {
+    let droplet = DropletRenderer()
+    droplet.activate(in: DropletEnvironment(), seed: 1)
+    defer { droplet.stop() }
+    let pulses = animations(droplet.root).compactMap { $0 as? CAKeyframeAnimation }
+        .filter { $0.keyPath == "transform.scale" && $0.repeatCount > 100 }
+    let core = try #require(pulses.first { ($0.values as? [Double])?.min() ?? 1 < 0.7 })
+    let glow = try #require(pulses.first { $0.beginTime > core.beginTime && $0.duration == core.duration })
+    let coreValues = try #require(core.values as? [Double])
+    #expect(coreValues.max()! > 1.15)
+    #expect(coreValues.first == coreValues.last)
+    #expect(glow.beginTime - core.beginTime < 0.5)
+}
+
+@MainActor @Test func currentsChangeColorOnSeparateClocksWithoutAnySpeech() throws {
+    let droplet = DropletRenderer()
+    droplet.activate(in: DropletEnvironment(), seed: 39)
+    defer { droplet.stop() }
+    let currents = animations(droplet.root).compactMap { $0 as? CAKeyframeAnimation }
+        .filter { $0.keyPath == "fillColor" && $0.repeatCount > 100 }
+    #expect(Set(currents.map(\.duration)).count >= 2)
+    for current in currents {
+        let stops = try #require(current.values as? [CGColor])
+        #expect(stops.first == stops.last)
+        #expect(stops.contains { $0 != stops.first })
+    }
+}
