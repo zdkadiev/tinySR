@@ -16,7 +16,7 @@ final class Preferences {
         self.store = store
         shortcut = store.data(forKey: "shortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
             ?? .initial
-        mode = store.string(forKey: "mode").flatMap(PressMode.init(rawValue:)) ?? .hold
+        mode = store.string(forKey: "mode").flatMap(PressMode.init(rawValue:)) ?? .toggle
         language = store.string(forKey: "language").flatMap(Language.init(rawValue:)) ?? .automatic
         completionSound = store.bool(forKey: "completionSound")
     }
