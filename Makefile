@@ -12,6 +12,7 @@ test: prepare
 
 check: test app
 	Tools/smoke.sh
+	Tests/install-permissions.sh
 
 install: app
 	Tools/install.sh

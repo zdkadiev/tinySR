@@ -17,7 +17,7 @@ Offline dictation for macOS. One global shortcut streams speech into the focused
 - When a terminal or other app hides the caret range, KeyMic appends committed phrases at sentence boundaries and the rest when you finish. A short phrase without a pause may appear only at the end. KeyMic never guesses a number of characters to erase.
 - If you selected text before recording, KeyMic waits until the end to replace that selection. If you move to another app, switch fields, or change the reported caret position, updates stop. **Copy last text** lets you recover the complete result.
 - Click **×** on the meter to cancel. KeyMic removes a draft only if it can still verify the original field, caret, and exact text. Committed text in a terminal stays in place. Choose **On release** to keep partial drafts out of the editor.
-- After installing an updated locally signed build, a stale macOS Accessibility grant may need to be removed and re-added for the copy in `~/Applications`. Check that **Auto-insert** says **Enabled**.
+- After a local update, check that **Auto-insert** says **Enabled**. If the switch in System Settings disagrees, see [Repair permissions after an update](#repair-permissions-after-an-update).
 
 ## How it works
 
@@ -26,6 +26,20 @@ The menu bar app uses Swift, AppKit, AVAudioEngine, AVAudioConverter, and the ma
 KeyMic needs no server, runtime downloads, Python installation, or API key. The microphone is inactive while idle. KeyMic writes no microphone recordings or transcript history to disk. **Copy last text** retains only the latest result in memory for two minutes, cleared on sleep or quit.
 
 KeyMic checks the application, window, focus, and available selection information before insertion. It skips recognized secure fields. It reads back only the dictated range to verify corrections. It uses native text replacement when supported. Apps that require ⌘V use a temporary local clipboard entry for each update. KeyMic restores readable clipboard data up to 4 MiB when permitted, unless you copied something else meanwhile. If the previous contents cannot be restored, the completed transcript may remain on the clipboard. Clipboard managers may also retain text.
+
+## Repair permissions after an update
+
+If macOS shows KeyMic switched on while KeyMic still says **Enable…**, the permission may refer to a previous build. [Apple ties ad hoc signatures to a particular build](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). Switching the existing entry off and on can leave the old signature in place.
+
+1. Quit KeyMic. Open **System Settings → Privacy & Security → Accessibility**, select the old KeyMic row, and click **−**. Click **+** and select `~/Applications/KeyMic.app`. Use the installed copy, even if a build directory also contains an app with the same name.
+2. If the old entry persists, use the [per-app reset](https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos). Run only the command for the affected permission. It removes the previous decision for KeyMic and lets macOS ask again.
+   ```sh
+   tccutil reset Accessibility local.keymic.dictation
+   tccutil reset Microphone local.keymic.dictation
+   ```
+3. Reopen KeyMic. Use **Enable…** for Auto-insert and **Allow** for Microphone as needed. Approve the macOS prompts. Reopen the waveform menu and verify **Enabled**, **Allowed**, and **Live**.
+
+The installer compares the replacement app against the installed version’s signing requirement and warns if it changes. It never resets permissions automatically. For repeat builds, use the same Apple Development or Developer ID signing identity via `SIGN_IDENTITY`.
 
 ## Build and verify
 
@@ -41,7 +55,7 @@ To use an existing copy of the exact model during a build, run `KEYMIC_MODEL="$H
 
 - `make test` exercises the shortcut, settings, audio conversion, silence, errors, isolated pasteboards, native text views, and live recognition using the Samantha, Milena, and Lesya system voices.
 - `KEYMIC_REALTIME=1 make test` feeds the integration test at speaking speed and reports when text first appeared.
-- `make check` also verifies the signed bundle, system library dependencies, model checksums, and automatic versus manual recognition with the Samantha, Milena, and Lesya system voices.
+- `make check` also verifies the signed bundle, system library dependencies, model checksums, automatic versus manual recognition, and installer warnings with temporary signed test bundles.
 - `make benchmark` times seven in-process recognition passes per generated clip, including model loading. It excludes microphone startup and text insertion.
 - To transcribe a local audio file of up to five minutes, run `~/Applications/KeyMic.app/Contents/MacOS/KeyMic --transcribe "file.wav" auto`. Language choices are `auto`, `en`, `ru`, and `uk`.
 
