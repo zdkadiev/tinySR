@@ -45,3 +45,23 @@ func streamingConversionAndLateFrames(rate: Double) throws {
         try recognizer.transcribe([0], language: .english)
     }
 }
+
+@Test func audioTapStreamsOnceAndClosesOnStop() async throws {
+    let (stream, continuation) = AsyncStream<[Float]>.makeStream()
+    let source = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+    let speech = try #require(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 1024))
+    speech.frameLength = 1024
+    let channel = try #require(speech.floatChannelData?[0])
+    let recording = try SampleBuffer(format: source, stream: continuation)
+    for value in [Float(0.25), 0.5, 0.75] {
+        for i in 0..<1024 { channel[i] = value }
+        recording.receive(speech)
+    }
+    #expect(recording.meter.frames == 3072)
+    #expect(try recording.finish().isEmpty)
+    recording.receive(speech)
+    var chunks: [[Float]] = []
+    for await chunk in stream { chunks.append(chunk) }
+    #expect(chunks.map(\.count) == [1024, 1024, 1024])
+    #expect(chunks.map { $0[0] } == [0.25, 0.5, 0.75])
+}

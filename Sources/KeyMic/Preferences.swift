@@ -8,11 +8,13 @@ final class Preferences {
     var shortcut: Shortcut {
         didSet { store.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut") }
     }
+    var liveTyping: Bool { didSet { store.set(liveTyping, forKey: "liveTyping") } }
     var mode: PressMode { didSet { store.set(mode.rawValue, forKey: "mode") } }
     var language: Language { didSet { store.set(language.rawValue, forKey: "language") } }
 
     init(store: UserDefaults = .standard) {
         self.store = store
+        liveTyping = store.object(forKey: "liveTyping") as? Bool ?? true
         shortcut = store.data(forKey: "shortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) }
             ?? .initial
         mode = store.string(forKey: "mode").flatMap(PressMode.init(rawValue:)) ?? .hold
@@ -30,6 +32,8 @@ final class SettingsPanel: NSViewController {
     private let languages = NSPopUpButton()
     private let microphone = NSButton()
     private let insertion = NSButton()
+    private let delivery = NSSegmentedControl(labels: ["Live", "On release"], trackingMode: .selectOne, target: nil, action: nil)
+    private let permissionHint = NSTextField(labelWithString: "")
     private let copy = NSButton()
     private var keyMonitor: Any?
     private var panelError: String?
@@ -86,12 +90,6 @@ final class SettingsPanel: NSViewController {
             item.target = self
             item.action = action
         }
-        func detail(_ text: String) -> NSTextField {
-            let label = NSTextField(labelWithString: text)
-            label.font = .systemFont(ofSize: 11)
-            label.textColor = .secondaryLabelColor
-            return label
-        }
 
         let logo = NSImageView(image: NSApp.applicationIconImage)
         logo.imageScaling = .scaleProportionallyUpOrDown
@@ -142,10 +140,17 @@ final class SettingsPanel: NSViewController {
         button(microphone, title: "Allow", action: #selector(allowMicrophone))
         button(insertion, title: "Enable", action: #selector(allowInsertion))
         _ = row([icon("mic"), NSTextField(labelWithString: "Microphone"), spacer(), microphone])
-        let accessRow = row([icon("text.cursor"), NSTextField(labelWithString: "Auto-insert"), spacer(), insertion])
-        stack.setCustomSpacing(4, after: accessRow)
-        let hint = detail("Without Accessibility, text goes to the clipboard.")
-        stack.addArrangedSubview(hint)
+        _ = row([icon("text.cursor"), NSTextField(labelWithString: "Auto-insert"), spacer(), insertion])
+        delivery.target = self
+        delivery.action = #selector(chooseDelivery)
+        delivery.segmentDistribution = .fillEqually
+        delivery.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        delivery.setAccessibilityLabel("When to insert dictated text")
+        stack.addArrangedSubview(delivery)
+        stack.setCustomSpacing(6, after: delivery)
+        permissionHint.font = .systemFont(ofSize: 11)
+        permissionHint.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(permissionHint)
         divide()
         button(copy, title: "Copy last text", action: #selector(copyText))
         copy.isEnabled = canCopy
@@ -166,6 +171,15 @@ final class SettingsPanel: NSViewController {
         microphone.title = audio == .authorized ? "Allowed" : audio == .notDetermined ? "Allow" : "Settings…"
         insertion.isEnabled = !trusted
         insertion.title = trusted ? "Enabled" : "Enable…"
+        delivery.selectedSegment = settings.liveTyping ? 0 : 1
+        delivery.isEnabled = trusted
+        if !trusted {
+            permissionHint.stringValue = "Enable Accessibility to type at the caret."
+        } else if settings.liveTyping {
+            permissionHint.stringValue = "Words appear at the caret as you speak."
+        } else {
+            permissionHint.stringValue = "Text appears when you finish speaking."
+        }
         shortcut.title = keyMonitor == nil ? settings.shortcut.display : "Press keys…"
         shortcut.contentTintColor = keyMonitor == nil ? nil : .controlAccentColor
         if let panelError {
@@ -191,6 +205,11 @@ final class SettingsPanel: NSViewController {
 
     @objc private func choosePressMode() {
         settings.mode = modes.selectedSegment == 0 ? .hold : .toggle
+        refresh()
+    }
+
+    @objc private func chooseDelivery() {
+        settings.liveTyping = delivery.selectedSegment == 0
         refresh()
     }
 

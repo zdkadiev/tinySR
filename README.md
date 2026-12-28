@@ -1,23 +1,31 @@
 # KeyMic
 
-Offline push-to-talk dictation for macOS. One global shortcut records speech and inserts the result into the focused editor, including Codex. The app never presses Return.
+Offline dictation for macOS. One global shortcut streams speech into the focused editor at the caret. KeyMic never presses Return.
 
 ## First use
 
 1. Open `~/Applications/KeyMic.app` and click the waveform in the menu bar.
 2. Click **Allow** beside Microphone. For automatic insertion, click **Enable…** beside Auto-insert and grant KeyMic Accessibility access in System Settings. Without Accessibility, KeyMic puts the text on your clipboard for manual pasting.
-3. Focus an editor. Hold **⌥ Space**, speak, and release. A small meter appears while recording. Click its **×** to discard.
-4. To choose another shortcut, click the pencil and press a function key (F1–F20) or a combination containing Control, Option, or Command. Escape cancels. Some keyboards require Fn for function keys. **Toggle** uses the same shortcut once to start and once to finish.
+3. Select **Live** for text as you speak or **On release** for a single insertion. Focus an editor. Hold **⌥ Space** (the default), speak, and release. In **Toggle** mode, press once to start and again to finish.
+4. To choose another shortcut, click the pencil and press a function key (F1–F20) or a combination containing Control, Option, or Command. Escape cancels. Some keyboards require Fn for function keys.
 
-**Auto** detects English, Russian, or Ukrainian once per recording. Pick a language explicitly if short phrases are misidentified. A recording stops at five minutes. Keyboard capture for changing a shortcut is local to the settings panel. Only the chosen global shortcut is registered with macOS.
+**Auto** detects English, Russian, or Ukrainian from the first speech and can correct the language on release. Pick a fixed language for faster initial results or if short phrases are misidentified. A recording stops at five minutes. Only the chosen shortcut is registered globally.
+
+## Live typing
+
+- With an empty selection in an editor that exposes a writable caret range, KeyMic updates the text as it hears you. It replaces only the changed suffix of its previous draft. At the end it checks the full recording and applies corrections once.
+- When a terminal or other app hides the caret range, KeyMic appends committed phrases at sentence boundaries and the rest when you finish. A short phrase without a pause may appear only at the end. KeyMic never guesses a number of characters to erase.
+- If you selected text before recording, KeyMic waits until the end to replace that selection. If you move to another app, switch fields, or change the reported caret position, updates stop. **Copy last text** lets you recover the complete result.
+- Click **×** on the meter to cancel. KeyMic removes a draft only if it can still verify the original field, caret, and exact text. Committed text in a terminal stays in place. Choose **On release** to keep partial drafts out of the editor.
+- After installing an updated locally signed build, a stale macOS Accessibility grant may need to be removed and re-added for the copy in `~/Applications`. Check that **Auto-insert** says **Enabled**.
 
 ## How it works
 
-The menu bar app uses Swift, AppKit, AVAudioEngine, AVAudioConverter, and the macOS hotkey API. It converts microphone input to mono 16 kHz floats in memory. [TinyASR](https://github.com/dkaraush/tinyasr) is compiled into the native executable. The bundled [Telegram model](https://huggingface.co/TelegramMessenger/TinyASR) is `en-ru-uk.tzf`, with Silero for voice activity detection and TinyLID for language detection. Recognition runs on the CPU with up to four workers. The model and workers are released after each transcription.
+The menu bar app uses Swift, AppKit, AVAudioEngine, AVAudioConverter, and the macOS hotkey API. It converts microphone input to mono 16 kHz floats in memory. [TinyASR](https://github.com/dkaraush/tinyasr) is compiled into the native executable. The bundled [Telegram model](https://huggingface.co/TelegramMessenger/TinyASR) is `en-ru-uk.tzf`, with Silero for voice activity detection and TinyLID for language detection. A single consumer feeds microphone chunks to TinyASR’s live session. It uses low-CPU partial decoding and up to four workers. The final pass reuses the loaded weights. The model and workers are released after each dictation.
 
 KeyMic needs no server, runtime downloads, Python installation, or API key. The microphone is inactive while idle. KeyMic writes no microphone recordings or transcript history to disk. **Copy last text** retains only the latest result in memory for two minutes, cleared on sleep or quit.
 
-KeyMic checks the active application, window, and focused element before automatic insertion. It skips detected secure fields. When focus changes, use **Copy last text** to recover the result. For editable controls, KeyMic tries replacing the selected text. In apps that need ⌘V, it uses the local clipboard. It restores readable clipboard data up to 4 MiB when allowed, unless you copied something else meanwhile. When clipboard access is limited or the previous content cannot be restored, the transcript may remain on the clipboard. Clipboard managers can also retain it.
+KeyMic checks the application, window, focus, and available selection information before insertion. It skips recognized secure fields. It reads back only the dictated range to verify corrections. It uses native text replacement when supported. Apps that require ⌘V use a temporary local clipboard entry for each update. KeyMic restores readable clipboard data up to 4 MiB when permitted, unless you copied something else meanwhile. If the previous contents cannot be restored, the completed transcript may remain on the clipboard. Clipboard managers may also retain text.
 
 ## Build and verify
 
@@ -31,11 +39,12 @@ open "$HOME/Applications/KeyMic.app"
 
 To use an existing copy of the exact model during a build, run `KEYMIC_MODEL="$HOME/Downloads/en-ru-uk.tzf" make check`. The app bundle is created under `dist/KeyMic.app`. Quit KeyMic before updating. Local builds are ad hoc signed by default. After a rebuild, macOS may require you to re-enable Accessibility for the new build. Set `SIGN_IDENTITY` to a local signing identity if desired.
 
-- `make test` exercises the shortcut, settings, audio conversion, silence, errors, and isolated pasteboards.
+- `make test` exercises the shortcut, settings, audio conversion, silence, errors, isolated pasteboards, native text views, and live recognition using the Samantha, Milena, and Lesya system voices.
+- `KEYMIC_REALTIME=1 make test` feeds the integration test at speaking speed and reports when text first appeared.
 - `make check` also verifies the signed bundle, system library dependencies, model checksums, and automatic versus manual recognition with the Samantha, Milena, and Lesya system voices.
 - `make benchmark` times seven in-process recognition passes per generated clip, including model loading. It excludes microphone startup and text insertion.
 - To transcribe a local audio file of up to five minutes, run `~/Applications/KeyMic.app/Contents/MacOS/KeyMic --transcribe "file.wav" auto`. Language choices are `auto`, `en`, `ru`, and `uk`.
 
-For a live check, dictate into an empty text document. Verify that releasing the key inserts text once and does not submit it. Try Toggle, cancellation, and switching to another editor before releasing. The latter should leave the new editor unchanged.
+For a live check, put the caret between two words in TextEdit. Dictate a sentence and verify interim edits before finishing, with the original surrounding text intact. Try canceling, moving the caret, and switching to another editor before releasing. The other editor should stay unchanged.
 
 See [third-party notices](Resources/Notices.txt) for TinyASR, its models, and Silero VAD.

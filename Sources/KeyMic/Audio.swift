@@ -9,13 +9,16 @@ final class SampleBuffer: @unchecked Sendable {
     private static let limit = Recognizer.sampleRate * limitSeconds
     private let lock = NSLock()
     private let converter: AVAudioConverter
+    private let stream: AsyncStream<[Float]>.Continuation?
+    private var framesCaptured = 0
     private var samples = [Float]()
     private var pendingInput: AVAudioPCMBuffer?
     private var closed = false
     private var failure: SpeechError?
     private var amplitude: Float = 0
 
-    init(format: AVAudioFormat) throws {
+    init(format: AVAudioFormat, stream: AsyncStream<[Float]>.Continuation? = nil) throws {
+        self.stream = stream
         guard format.channelCount > 0, format.sampleRate > 0,
               let mono = AVAudioFormat(standardFormatWithSampleRate: Double(Recognizer.sampleRate), channels: 1),
               let converter = AVAudioConverter(from: format, to: mono) else {
@@ -27,7 +30,7 @@ final class SampleBuffer: @unchecked Sendable {
 
     func receive(_ buffer: AVAudioPCMBuffer) {
         lock.withLock {
-            guard !closed, failure == nil, samples.count < Self.limit, buffer.frameLength > 0 else { return }
+            guard !closed, failure == nil, framesCaptured < Self.limit, buffer.frameLength > 0 else { return }
             let format = converter.outputFormat
             let frames = ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate)
             guard buffer.format == converter.inputFormat,
@@ -48,20 +51,27 @@ final class SampleBuffer: @unchecked Sendable {
                 failure = .audioConversion
                 return
             }
-            let count = min(Int(output.frameLength), Self.limit - samples.count)
+            let count = min(Int(output.frameLength), Self.limit - framesCaptured)
             guard count > 0 else { return }
             vDSP_rmsqv(data, 1, &amplitude, vDSP_Length(count))
-            samples.append(contentsOf: UnsafeBufferPointer(start: data, count: count))
+            let converted = UnsafeBufferPointer(start: data, count: count)
+            if let stream {
+                stream.yield(Array(converted))
+            } else {
+                samples.append(contentsOf: converted)
+            }
+            framesCaptured += count
         }
     }
 
     var meter: (rms: Float, frames: Int, failed: Bool) {
-        lock.withLock { (amplitude, samples.count, failure != nil) }
+        lock.withLock { (amplitude, framesCaptured, failure != nil) }
     }
 
     func finish() throws -> [Float] {
         try lock.withLock {
             closed = true
+            stream?.finish()
             defer { samples = [] }
             if let failure { throw failure }
             return samples
@@ -92,12 +102,12 @@ final class Microphone {
     let buffer: SampleBuffer
     private var active = false
 
-    init() throws {
+    init(stream: AsyncStream<[Float]>.Continuation? = nil) throws {
         guard AVCaptureDevice.default(for: .audio) != nil else { throw SpeechError.audioUnavailable }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard input.inputFormat(forBus: 0).sampleRate > 0 else { throw SpeechError.audioUnavailable }
-        buffer = try SampleBuffer(format: format)
+        buffer = try SampleBuffer(format: format, stream: stream)
         input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tap(buffer))
         do {
             try engine.start()

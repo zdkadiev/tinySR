@@ -3,12 +3,6 @@ import AVFoundation
 
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
-    private struct Recording {
-        let target: InsertionTarget
-        let microphone: Microphone
-        let start = ProcessInfo.processInfo.systemUptime
-    }
-
     private let settings = Preferences()
     private let shortcut = GlobalShortcut()
     private let popover = NSPopover()
@@ -16,7 +10,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private lazy var indicator = Indicator()
     private var statusItem: NSStatusItem!
     private var gate = ShortcutGate()
-    private var recording: Recording?
+    private var recording: Dictation?
+    private var finishing: Dictation?
     private var meter: Task<Void, Never>?
     private var processing: Task<Void, Never>?
     private var recent: String?
@@ -35,6 +30,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         shortcut.onEvent = { [weak self] down in self?.handle(down: down) }
 
         let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(appActivated),
+                           name: NSWorkspace.didActivateApplicationNotification, object: nil)
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
                      NSWorkspace.sessionDidResignActiveNotification] {
             center.addObserver(self, selector: #selector(suspend), name: name, object: nil)
@@ -46,7 +43,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             showPanel()
             return
         }
-        if !UserDefaults.standard.bool(forKey: "hasShownSettings") {
+        if !UserDefaults.standard.bool(forKey: "hasShownLiveSettings") {
             showPanel()
         }
     }
@@ -54,6 +51,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if recording == nil && processing == nil { showPanel() }
         return true
+    }
+
+    @objc private func appActivated() {
+        recording?.appActivated()
+        finishing?.appActivated()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -93,7 +95,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panel.refresh()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         panel.view.window?.makeKey()
-        UserDefaults.standard.set(true, forKey: "hasShownSettings")
+        UserDefaults.standard.set(true, forKey: "hasShownLiveSettings")
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -126,8 +128,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
         do {
-            let microphone = try Microphone()
-            recording = Recording(target: target, microphone: microphone)
+            recording = try Dictation(target: target, settings: settings)
             setIcon("record.circle.fill", title: "Recording · Click to discard")
             indicator.onCancel = { [weak self] in self?.cancelRecording() }
             indicator.recording()
@@ -164,28 +165,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         meter?.cancel()
         recording = nil
         do {
-            let samples = try active.microphone.stop()
-            guard samples.count >= Recognizer.sampleRate / 5 else {
+            guard let job = try active.endCapture() else {
                 indicator.hide()
                 restoreIcon()
                 return
             }
             setIcon("ellipsis.circle", title: "Transcribing on this Mac")
             indicator.show("Transcribing…", symbol: "waveform", duration: nil)
-            transcribe(samples, for: active.target)
+            complete(job, for: active)
         } catch {
+            active.cancel()
             displayError(error)
         }
     }
 
-    private func transcribe(_ samples: [Float], for target: InsertionTarget) {
-        let language = settings.language
-        let models = Bundle.main.resourceURL!.appendingPathComponent("Models")
-        let job = Task.detached(priority: .userInitiated) {
-            try Recognizer(models: models).transcribe(samples, language: language)
-        }
+    private func complete(_ job: Task<Transcript, Error>, for active: Dictation) {
+        finishing = active
         processing = Task {
             defer {
+                finishing = nil
                 processing = nil
                 restoreIcon()
             }
@@ -195,7 +193,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 } onCancel: { job.cancel() }
                 try Task.checkCancellation()
                 remember(result.text)
-                let outcome = await target.deliver(result.text)
+                let outcome = await active.deliver(result.text)
                 try Task.checkCancellation()
                 switch outcome {
                 case .inserted, .pasted:
@@ -206,8 +204,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     indicator.show("Use Copy last text in KeyMic", symbol: "text.cursor", duration: .seconds(4))
                 }
             } catch is CancellationError {
+                active.cancel()
                 indicator.hide()
             } catch {
+                active.cancel()
                 displayError(error)
             }
         }
@@ -241,16 +241,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         setIcon("waveform", title: "KeyMic · \(settings.shortcut.display)")
     }
 
-    private func discard() {
+    @discardableResult
+    private func discard() -> Bool {
         meter?.cancel()
-        _ = try? recording?.microphone.stop()
+        let removed = recording?.cancel() ?? true
         recording = nil
         restoreIcon()
+        return removed
     }
 
     private func cancelRecording() {
-        discard()
-        indicator.show("Discarded", symbol: "xmark", duration: .seconds(1))
+        let message = discard() ? "Discarded" : "Stopped · Inserted text kept"
+        indicator.show(message, symbol: "xmark", duration: .seconds(2))
     }
 
     @objc private func suspend() {

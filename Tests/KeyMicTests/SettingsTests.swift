@@ -14,6 +14,8 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     defer { store.removePersistentDomain(forName: name) }
     let settings = Preferences(store: store)
     #expect(settings.mode == .hold)
+    #expect(settings.liveTyping)
+    settings.liveTyping = false
     #expect(settings.shortcut == .initial)
     #expect(settings.language == .automatic)
     settings.mode = .toggle
@@ -21,6 +23,7 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     settings.shortcut = Shortcut(code: UInt16(kVK_F17), modifiers: 0, key: "F17")
     let next = Preferences(store: store)
     #expect(next.mode == .toggle)
+    #expect(!next.liveTyping)
     #expect(next.language == .russian)
     #expect(next.shortcut == settings.shortcut)
     store.set(Data([0]), forKey: "shortcut")

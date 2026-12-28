@@ -40,7 +40,7 @@ enum SpeechError: LocalizedError, Equatable {
 }
 
 struct WordStream {
-    private struct Word: Decodable {
+    struct Word: Decodable {
         let text: String
         let join: Bool?
     }
@@ -48,7 +48,11 @@ struct WordStream {
     private var text = ""
 
     mutating func append(_ json: Data) throws {
-        for word in try JSONDecoder().decode([Word].self, from: json) {
+        append(try JSONDecoder().decode([Word].self, from: json))
+    }
+
+    mutating func append(_ words: [Word]) {
+        for word in words {
             if !text.isEmpty && word.join != true { text.append(" ") }
             text.append(word.text)
         }
@@ -61,6 +65,22 @@ struct WordStream {
     }
 }
 
+/// The native model stays on the decoding task and outlives every session created from it.
+final class RecognitionModel {
+    let handle: OpaquePointer
+
+    init(pack: URL, vad: URL, threads: UInt32) throws {
+        var error = [CChar](repeating: 0, count: 512)
+        guard let model = tinyasr_load_file(pack.path, vad.path, &error, 512) else {
+            throw SpeechError.model(Recognizer.message(error))
+        }
+        handle = model
+        tinyasr_set_threads(model, threads)
+    }
+
+    deinit { tinyasr_free(handle) }
+}
+
 /// Each call owns its native objects and worker threads. Nothing stays loaded between dictations.
 struct Recognizer: Sendable {
     static let sampleRate = 16_000
@@ -69,20 +89,18 @@ struct Recognizer: Sendable {
     private let threads = UInt32(min(4, ProcessInfo.processInfo.activeProcessorCount))
     private var vad: URL { models.appendingPathComponent("silero_vad.onnx") }
 
-    func transcribe(_ samples: [Float], language: Language) throws -> Transcript {
+    func loadModel() throws -> RecognitionModel {
+        try RecognitionModel(pack: models.appendingPathComponent("en-ru-uk.tzf"), vad: vad, threads: threads)
+    }
+
+    func transcribe(_ samples: [Float], language: Language, reusing loaded: RecognitionModel? = nil) throws -> Transcript {
         guard !samples.isEmpty else { throw SpeechError.noSpeech }
-        let selected = try language == .automatic ? detect(in: samples) : language
+        let selected = try language == .automatic ? detect(in: samples).language : language
         try Task.checkCancellation()
-
-        let pack = models.appendingPathComponent("en-ru-uk.tzf")
+        let model = try loaded ?? loadModel()
+        defer { withExtendedLifetime(model) {} }
         var error = [CChar](repeating: 0, count: 512)
-        guard let model = tinyasr_load_file(pack.path, vad.path, &error, 512) else {
-            throw SpeechError.model(Self.message(error))
-        }
-        defer { tinyasr_free(model) }
-        tinyasr_set_threads(model, threads)
-
-        guard let file = tinyasr_file_new(model, selected.rawValue, 0, &error, 512) else {
+        guard let file = tinyasr_file_new(model.handle, selected.rawValue, 0, &error, 512) else {
             throw SpeechError.model(Self.message(error))
         }
         defer { tinyasr_file_free(file) }
@@ -110,7 +128,7 @@ struct Recognizer: Sendable {
         return Transcript(text: text, language: selected)
     }
 
-    private func detect(in samples: [Float]) throws -> Language {
+    func detect(in samples: [Float]) throws -> (language: Language, confidence: Float) {
         let bytes = try Data(contentsOf: models.appendingPathComponent("tinylid.bin"), options: .mappedIfSafe)
         guard let detector = bytes.withUnsafeBytes({ tinylid_load($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }) else {
             throw SpeechError.model("Can’t load the language detector")
@@ -125,15 +143,16 @@ struct Recognizer: Sendable {
 
         var code = [CChar](repeating: 0, count: 32)
         let candidates = Language.allCases.filter { $0 != .automatic }.map(\.rawValue).joined(separator: ",")
-        let result = tinylid_detect(detector, samples, samples.count, candidates, &code, 32, nil)
+        var confidence: Float = 0
+        let result = tinylid_detect(detector, samples, samples.count, candidates, &code, 32, &confidence)
         if result == 0 { throw SpeechError.noSpeech }
         guard result == 1, let language = Language(rawValue: Self.message(code)), language != .automatic else {
             throw SpeechError.languageDetection
         }
-        return language
+        return (language, confidence)
     }
 
-    private static func message(_ chars: [CChar]) -> String {
+    static func message(_ chars: [CChar]) -> String {
         chars.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
     }
 }

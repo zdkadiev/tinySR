@@ -31,3 +31,28 @@ import Testing
     Clipboard.restore(snapshot, to: board, ifUnchangedSince: generation)
     #expect(board.string(forType: .string) == "new")
 }
+
+@MainActor @Test func aWholeStreamUsesOneClipboardSnapshot() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    Clipboard.copy("before live typing", to: board)
+    let paste = PasteSequence(board: board)
+    #expect(paste.stage("Open the door"))
+    #expect(paste.stage("project."))
+    #expect(board.string(forType: .string) == "project.")
+    #expect(board.types?.contains(.init("org.nspasteboard.TransientType")) == true)
+    paste.finish(transcript: "Open the project.")
+    #expect(board.string(forType: .string) == "before live typing")
+}
+
+@MainActor @Test func aNewCopyInterruptsThePasteSequence() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    Clipboard.copy("original", to: board)
+    let paste = PasteSequence(board: board)
+    #expect(paste.stage("part"))
+    Clipboard.copy("manual copy", to: board)
+    #expect(!paste.stage("next"))
+    paste.finish(transcript: "part next")
+    #expect(board.string(forType: .string) == "manual copy")
+}
