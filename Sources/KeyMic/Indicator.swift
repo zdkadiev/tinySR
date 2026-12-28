@@ -105,7 +105,7 @@ final class Indicator {
 
     init() {
         panel = FloatingPanel(contentRect: surface.bounds, styleMask: [.borderless, .nonactivatingPanel],
-                              backing: .buffered, defer: true)
+                              backing: .buffered, defer: false)
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
@@ -116,6 +116,7 @@ final class Indicator {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.animationBehavior = .none
         panel.isReleasedWhenClosed = false
+        panel.contentView = surface
         surface.cancel.target = self
         surface.cancel.action = #selector(cancelTapped)
         surface.onEnvironmentChange = { [weak self] in self?.refresh() }
@@ -252,7 +253,7 @@ final class Indicator {
         guard let frame = screen?.visibleFrame else { return }
         let origin = NSPoint(x: (frame.midX - size.width / 2).rounded(), y: frame.minY + 57 - size.height / 2)
         panel.setFrame(NSRect(origin: origin, size: size), display: false)
-        panel.contentView = view
+        if panel.contentView !== view { panel.contentView = view }
     }
 
     @objc private func cancelTapped() {

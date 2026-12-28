@@ -75,12 +75,16 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
         let indicator = Indicator()
         defer { indicator.hide() }
         let previousKey = NSApp.keyWindow
+        let prepared = try #require(indicator.panel.contentView)
+        #expect(!indicator.panel.isVisible)
+        #expect(indicator.phase == .hidden)
         indicator.recording()
         let panel = indicator.panel
         #expect(panel.isVisible)
         #expect(!panel.canBecomeKey && !panel.canBecomeMain)
         #expect(!panel.isKeyWindow && NSApp.keyWindow === previousKey)
         let view = try #require(panel.contentView)
+        #expect(view === prepared)
         let controls = view.subviews.flatMap(\.subviews)
         let cancel = try #require(controls.compactMap { $0 as? NSButton }.first)
         let elapsed = try #require(controls.compactMap { $0 as? NSTextField }.first)

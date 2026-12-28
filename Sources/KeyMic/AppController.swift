@@ -33,6 +33,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panel.onRegister = { [weak self] key in try self?.bind(key) }
         panel.onCopy = { [weak self] in self?.copyRecent() }
         shortcut.onEvent = { [weak self] down in self?.handle(down: down) }
+        // Prepare the hidden panel before the first hotkey. No animations run until recording.
+        indicator.onCancel = { [weak self] in self?.cancelRecording() }
 
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
@@ -124,7 +126,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let session = Recording()
         recording = session
         setIcon("record.circle.fill", title: "Recording · Click to discard")
-        indicator.onCancel = { [weak self] in self?.cancelRecording() }
         indicator.recording()
 
         // Count startup as recording for the shortcut gate. A release or

@@ -101,7 +101,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     changeEnvironment()
                     print("Previewing \(names[index]) · \(dark.state == .on ? "dark" : "light") · \(power.state == .on ? "low power" : "normal")")
                     begin()
-                    try await Task.sleep(for: .seconds(1.2))
+                    try await speak(for: 1.2, silent: true)
                     try await speak(for: 3.7)
                     if index == 2 {
                         show(.cancel)
