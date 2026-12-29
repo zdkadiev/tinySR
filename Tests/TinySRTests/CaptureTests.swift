@@ -165,3 +165,24 @@ private final class FixtureMicrophone: RecordingInput {
         await dictation.cancel()
     }
 }
+
+@MainActor @Test func quickReleaseWaitsForTheStartToneToFinish() throws {
+    var played: [RecordingCue] = []
+    var complete: (@MainActor () -> Void)?
+    let player = RecordingCuePlayer { cue, finished in
+        played.append(cue)
+        complete = finished
+    }
+    player.enqueue(.start)
+    player.enqueue(.stop)
+    player.enqueue(.start)
+    #expect(played == [.start])
+    for count in 2...3 {
+        let finish = try #require(complete)
+        complete = nil
+        finish()
+        try #require(played.count == count)
+    }
+    #expect(played == [.start, .stop, .start])
+    complete?()
+}

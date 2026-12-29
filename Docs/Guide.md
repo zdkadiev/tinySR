@@ -30,7 +30,7 @@ TinySR registers conventional hotkeys with macOS. For paired keys and double tap
 
 ## Living Sun
 
-The sun breathes from the center out. Speech expands the corona horizontally while the textured disk stays round. The three speech bands drive the disk, curling flames, and glow independently. Colors converge during transcription. Successful delivery ends with a pulse and fade. The **Dictation sounds** switch controls the two recording cues. It defaults to on and respects an existing mute setting. TinySR uses the installed macOS dictation sounds when available and falls back to Tink and Pop. Cancellation stays silent.
+The sun breathes from the center out. Speech expands the corona horizontally while the textured disk stays round. The three speech bands drive the disk, curling flames, and glow independently. Colors converge during transcription. Successful delivery ends with a pulse and fade. The **Dictation sounds** switch controls the two recording cues. It defaults to on and respects an existing mute setting. TinySR plays the installed macOS dictation sounds at system volume and falls back to Tink and Pop. If you stop quickly, the start tone finishes before the stop tone plays. Cancellation stays silent.
 
 Earth marks the first captured samples. It starts at twelve o’clock, eases clockwise one tick each second and completes a lap every minute. The orbit's tilt and proportions vary between recordings. The globe turns on an inclined axis with independently drifting clouds and a sunlit hemisphere. The panel is click-through and never takes keyboard focus.
 
