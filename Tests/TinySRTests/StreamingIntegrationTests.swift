@@ -249,6 +249,7 @@ private final class RoutedInput: RecordingInput {
         }
         let session = Dictation(capture: capture, settings: settings, recognizer: Recognizer(models: testModels))
         let left = LocalEditor("A: ", at: 3), right = LocalEditor("B: ", at: 3)
+        let middle = LocalEditor("C: ", at: 3)
         left.allowsInactiveAppend = canAppend
         try await session.begin(at: left)
         var iterator = opened.makeAsyncIterator()
@@ -268,6 +269,8 @@ private final class RoutedInput: RecordingInput {
         session.move(to: nil)
         #expect(session.insertionStopped)
         feed(a)
+        session.move(to: middle)
+        middle.focused = false
         session.move(to: right)
         #expect(!session.insertionStopped)
         feed(b)
@@ -284,8 +287,15 @@ private final class RoutedInput: RecordingInput {
         var stops = 0
         let outcome = try await session.endCapture(using: board) { stops += 1 }
         #expect(stops == 1)
-        #expect(right.view.string.contains("weather") && !right.view.string.contains("project"))
-        if canAppend {
+        #expect(middle.view.string == "C: ")
+        #expect(right.view.string.contains("weather"))
+        #expect(right.view.string.contains("project") == (timing == .onRelease))
+        if timing == .onRelease {
+            #expect(outcome == .inserted)
+            #expect(left.changes.isEmpty)
+            #expect(right.changes.count == 1)
+            #expect(right.view.string.components(separatedBy: "project").count == 2)
+        } else if canAppend {
             #expect(outcome == .inserted)
             #expect(left.view.string.contains("project") && !left.view.string.contains("weather"))
             #expect(left.changes.count == 1)

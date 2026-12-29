@@ -1,6 +1,6 @@
 import AppKit
 
-/// One microphone per gesture. Each field owns a separate audio stream and caret.
+/// One microphone per gesture. Live splits audio by field. On Release keeps one transcript.
 @MainActor
 final class Dictation {
     let id = UUID()
@@ -43,6 +43,7 @@ final class Dictation {
         current = segment
         buffer = try await capture.start(id, stream: segment.stream)
         try Task.checkCancellation()
+        if outputTiming == .onRelease { buffer?.pauseBuffering(segment.blocked) }
         segment.decode(using: recognizer, language: language)
     }
 
@@ -60,6 +61,11 @@ final class Dictation {
 
     func move(to destination: (any CaretDestination)?) {
         guard !stopped, let buffer, let old = current else { return }
+        if outputTiming == .onRelease {
+            old.destination = destination
+            buffer.pauseBuffering(old.blocked)
+            return
+        }
         // Cut the stream before any asynchronous caret reads in the new editor.
         let next = Segment(destination: destination, clipboard: false, timing: outputTiming)
         guard let samples = try? buffer.redirect(to: next.stream) else { return }
@@ -79,6 +85,10 @@ final class Dictation {
     }
 
     func endCapture(using board: NSPasteboard = .general, onStopped: () -> Void) async throws -> InsertionTarget.Outcome? {
+        // A final Tab or app switch can precede its AX notification. Resolve the
+        // destination at release, never after the final recognition pass.
+        let releasePID = outputTiming == .onRelease && monitor != nil
+            ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
         stopMonitoring()
         let audio = try await capture.finish(id)
         buffer = nil
@@ -89,6 +99,17 @@ final class Dictation {
             return nil
         }
         current.close(audio.samples)
+        if outputTiming == .onRelease {
+            if let releasePID {
+                let latest = await InsertionTarget(pid: releasePID)
+                current.destination = await latest.acceptsDictation ? latest : nil
+            }
+            guard !current.blocked else {
+                current.job?.cancel()
+                return .focusChanged
+            }
+            _ = await current.prepareWriter()
+        }
         var result: InsertionTarget.Outcome?
         var residual: [String] = []
         var heardSpeech = false
@@ -156,10 +177,11 @@ final class Dictation {
 
 @MainActor
 private final class Segment {
-    private let destination: (any CaretDestination)?
+    var destination: (any CaretDestination)?
+    private let clipboard: Bool
     private(set) var writer: CaretWriter?
     let skipped: Bool
-    var blocked: Bool { skipped || writer?.insertionStopped == true }
+    var blocked: Bool { (destination == nil && !clipboard) || writer?.insertionStopped == true }
     let stream: AsyncStream<[Float]>.Continuation?
     private let input: AsyncStream<[Float]>
     private let output: AsyncStream<[Float]>.Continuation
@@ -169,7 +191,8 @@ private final class Segment {
 
     init(destination: (any CaretDestination)?, clipboard: Bool, timing: OutputTiming) {
         self.destination = destination
-        skipped = destination == nil && !clipboard
+        self.clipboard = clipboard
+        skipped = timing == .live && destination == nil && !clipboard
         let channel = AsyncStream<[Float]>.makeStream()
         input = channel.stream
         output = channel.continuation
@@ -177,7 +200,7 @@ private final class Segment {
         if skipped { output.finish() }
     }
 
-    private func prepareWriter() async -> CaretWriter? {
+    func prepareWriter() async -> CaretWriter? {
         guard let destination else { return nil }
         let writer = await CaretWriter(destination)
         self.writer = writer
@@ -191,9 +214,8 @@ private final class Segment {
         let live = stream != nil
         job = Task.detached(priority: .userInitiated) { [self, input] in
             try Task.checkCancellation()
-            let writer = await prepareWriter()
-            try Task.checkCancellation()
-            if live, let writer {
+            if live, let writer = await prepareWriter() {
+                try Task.checkCancellation()
                 let revise = await !writer.canStream || writer.canRevise
                 return try await recognizer.listen(to: input, language: language, reviseOnRelease: revise) { text in
                     await writer.preview(text)

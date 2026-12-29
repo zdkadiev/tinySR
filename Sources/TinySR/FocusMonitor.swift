@@ -1,7 +1,16 @@
 import AppKit
 import ApplicationServices
 
-private let focusChange = Notification.Name("TinySR.focusChanged")
+let focusChange = Notification.Name("TinySR.focusChanged")
+
+// AX delivers callbacks on its run loop, outside the actor that registered them.
+// The C entry point must not inherit AccessibilityWork's executor check.
+nonisolated func receiveFocusChange(_ observer: AXObserver, _ element: AXUIElement,
+                                    _ notification: CFString, _ context: UnsafeMutableRawPointer?) {
+    Task { @MainActor in
+        NotificationCenter.default.post(name: focusChange, object: nil)
+    }
+}
 
 /// AX registration can wait on the destination app. Keep that work off the UI thread.
 @AccessibilityWork
@@ -11,9 +20,7 @@ private final class FieldObserver {
 
     init?(_ pid: pid_t) {
         var token: AXObserver?
-        let status = AXObserverCreate(pid, { _, _, _, _ in
-            NotificationCenter.default.post(name: focusChange, object: nil)
-        }, &token)
+        let status = AXObserverCreate(pid, receiveFocusChange, &token)
         guard status == .success, let token else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.1)

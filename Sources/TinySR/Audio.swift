@@ -11,6 +11,7 @@ final class SampleBuffer: @unchecked Sendable {
     private var stream: AsyncStream<[Float]>.Continuation?
     private var framesCaptured = 0
     private var samples = [Float]()
+    private var bufferingPaused = false
     private var pendingInput: AVAudioPCMBuffer?
     private var closed = false
     private var failure: SpeechError?
@@ -68,7 +69,7 @@ final class SampleBuffer: @unchecked Sendable {
             if let analyzer { levels = analyzer.measure(converted) }
             if let stream {
                 stream.yield(Array(converted))
-            } else {
+            } else if !bufferingPaused {
                 samples.append(contentsOf: converted)
             }
             framesCaptured += count
@@ -77,6 +78,11 @@ final class SampleBuffer: @unchecked Sendable {
 
     var meter: (levels: SpeechLevels, frames: Int, failed: Bool) {
         lock.withLock { (levels, framesCaptured, failure != nil) }
+    }
+
+    /// On Release keeps one buffer but excludes audio while input is paused.
+    func pauseBuffering(_ paused: Bool) {
+        lock.withLock { bufferingPaused = paused }
     }
 
     /// Cut at a tap boundary. The converter, meter and recording limit span all fields.
