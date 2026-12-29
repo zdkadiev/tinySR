@@ -1,6 +1,7 @@
 """Run after make gpu and Tools/Replay/build.sh. Only synthetic prompts are replayed."""
 import argparse
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -74,9 +75,12 @@ def compare(args, directory):
                             "-o", path, prompt], check=True)
             clips[path] = prompt
     baseline = {}
+    env = dict(os.environ, REPLAY_COLD=str(int(args.cold)))
+    if args.dictionary:
+        env["REPLAY_TERMS"] = TERMS["words"]
     for mode in args.mode:
         for version in ("baseline", "current"):
-            data = subprocess.check_output([OUT/version, MODELS, args.backend, mode, args.speed, *clips])
+            data = subprocess.check_output([OUT/version, MODELS, args.backend, mode, args.speed, *clips], env=env)
             for path, line in zip(clips, data.splitlines(), strict=True):
                 row = measure(json.loads(line), clips[path], mode)
                 if args.speed == "start":
@@ -85,7 +89,8 @@ def compare(args, directory):
                 if version == "baseline":
                     baseline[path] = row["text"]
                 print(json.dumps(dict(row, clip=path.stem, version=version, mode=mode,
-                                      speed=args.speed, backend=args.backend, identical=row["text"] == baseline[path]),
+                                      speed=args.speed, backend=args.backend, cold=args.cold,
+                                      dictionary=args.dictionary and version == "current", identical=row["text"] == baseline[path]),
                                  ensure_ascii=False), flush=True)
 
 
@@ -94,6 +99,8 @@ if __name__ == "__main__":
     parser.add_argument("--suite", choices=["ordinary", "terms", "mixed", "repeats", "long"], default="ordinary")
     parser.add_argument("--backend", choices=["cpu", "gpu"], default="gpu")
     parser.add_argument("--speed", choices=["fast", "real", "start"], default="fast")
+    parser.add_argument("--cold", action="store_true", help="Reload ASR weights for each clip")
+    parser.add_argument("--dictionary", action="store_true", help="Use the synthetic terms in the current build")
     modes = ["editor", "terminal", "release"]
     parser.add_argument("--mode", nargs="+", choices=modes, default=modes)
     with tempfile.TemporaryDirectory() as tmp:

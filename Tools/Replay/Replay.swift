@@ -19,8 +19,21 @@ private func now() -> Double { ProcessInfo.processInfo.systemUptime }
         let setup = now() - start
         let mode = args[3]
         let realtime = args[4] != "fast"
-        let engine = Recognizer(models: models)
+        let environment = ProcessInfo.processInfo.environment
+        func prepared() -> Recognizer {
+            #if CURRENT
+            var engine = Recognizer(models: models)
+            if let terms = environment["REPLAY_TERMS"] {
+                engine.profile.terms = terms.split(separator: " ").map { VocabularyEntry(term: String($0)) }
+            }
+            return engine
+            #else
+            return Recognizer(models: models)
+            #endif
+        }
+        let warm = prepared()
         for path in args.dropFirst(5) {
+            let engine = environment["REPLAY_COLD"] == "1" ? prepared() : warm
             let audio = try SampleBuffer.read(URL(fileURLWithPath: path))
             let samples = args[4] == "start" ? Array(audio.prefix(44800)) : audio
             let log = Log()

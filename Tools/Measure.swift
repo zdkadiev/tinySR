@@ -5,7 +5,7 @@ import Foundation
 enum Measure {
     static func main() throws {
         let arguments = CommandLine.arguments
-        let engine = Recognizer(models: URL(fileURLWithPath: arguments[1]))
+        let models = URL(fileURLWithPath: arguments[1])
         for path in arguments.dropFirst(2) {
             let url = URL(fileURLWithPath: path)
             let samples = try SampleBuffer.read(url)
@@ -13,7 +13,7 @@ enum Measure {
             var times = [Double]()
             for _ in 0..<7 {
                 let start = ProcessInfo.processInfo.systemUptime
-                let result = try engine.transcribe(samples, language: .automatic)
+                let result = try Recognizer(models: models).transcribe(samples, language: .automatic)
                 times.append(1000 * (ProcessInfo.processInfo.systemUptime - start))
                 guard result.language.rawValue == url.deletingPathExtension().lastPathComponent else {
                     throw SpeechError.languageDetection
