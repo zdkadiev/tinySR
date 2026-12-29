@@ -13,4 +13,4 @@ rm -rf "$out/Encoder.mlmodelc"
 swift Tools/CoreML/Compile.swift "$out/Encoder.mlpackage" "$out/Encoder.mlmodelc"
 Tools/CoreML/swift.sh
 Tools/bundle.sh --coreml
-KEYMIC_APP="$PWD/dist/gpu/KeyMic.app" Tools/smoke.sh
+TINYSR_APP="$PWD/dist/gpu/TinySR.app" Tools/smoke.sh

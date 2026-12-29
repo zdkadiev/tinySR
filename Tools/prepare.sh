@@ -29,8 +29,8 @@ cargo build --manifest-path "$source_dir/Cargo.toml" --target-dir "$source_dir/t
     --lib --release --features c-api --offline
 
 for model in en-ru-uk.tzf tinylid.bin silero_vad.onnx; do
-    if [[ "$model" == en-ru-uk.tzf && -n "${KEYMIC_MODEL:-}" ]]; then
-        cp -f "$KEYMIC_MODEL" "$assets/$model.tmp"
+    if [[ "$model" == en-ru-uk.tzf && -n "${TINYSR_MODEL:-}" ]]; then
+        cp -f "$TINYSR_MODEL" "$assets/$model.tmp"
     elif [[ ! -e "$assets/$model" || "$source_dir/models/$model.gz" -nt "$assets/$model" ]]; then
         gzip -dc "$source_dir/models/$model.gz" > "$assets/$model.tmp"
     else

@@ -33,7 +33,7 @@ enum SpeechError: LocalizedError, Equatable {
         case .audioUnavailable: "Check your input microphone"
         case .audioConversion: "Couldn’t convert the input audio"
         case .fileTooLong: "Choose an audio file of five minutes or less"
-        case .languageDetection: "Select a language in KeyMic"
+        case .languageDetection: "Select a language in TinySR"
         case .model(let reason): "TinyASR: \(reason)"
         }
     }

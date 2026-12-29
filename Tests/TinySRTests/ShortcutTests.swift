@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Testing
-@testable import KeyMic
+@testable import TinySR
 
 @Test func holdRequiresMatchingEdges() {
     var gate = ShortcutGate()
@@ -63,7 +63,7 @@ import Testing
         try #require(status == noErr)
         let created = try #require(event)
         defer { ReleaseEvent(created) }
-        var identifier = EventHotKeyID(signature: 0x4B4D4943, id: id)
+        var identifier = EventHotKeyID(signature: 0x54595352, id: id)
         try #require(SetEventParameter(created, EventParamName(kEventParamDirectObject),
             EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &identifier) == noErr)
         SendEventToEventTarget(created, GetApplicationEventTarget())

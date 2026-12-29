@@ -6,18 +6,18 @@ let library = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .appendingPathComponent(".deps/tinyasr/target/release").path
 
 let package = Package(
-    name: "KeyMic",
+    name: "TinySR",
     platforms: [.macOS(.v14)],
     targets: [
         .systemLibrary(name: "CTinyASR"),
         .executableTarget(
-            name: "KeyMic",
+            name: "TinySR",
             dependencies: ["CTinyASR"],
             linkerSettings: [.unsafeFlags(["-L", library])]
         ),
         .testTarget(
-            name: "KeyMicTests",
-            dependencies: ["KeyMic"],
+            name: "TinySRTests",
+            dependencies: ["TinySR"],
             linkerSettings: [.unsafeFlags(["-L", library])]
         )
     ]

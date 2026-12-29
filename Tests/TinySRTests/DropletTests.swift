@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 import Testing
-@testable import KeyMic
+@testable import TinySR
 
 private func rgb(_ color: CGColor) -> [CGFloat] {
     Array(color.components!.prefix(3))

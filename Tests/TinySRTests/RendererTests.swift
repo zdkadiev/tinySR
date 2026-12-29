@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 import Testing
-@testable import KeyMic
+@testable import TinySR
 
 @MainActor
 private func animations(_ layer: CALayer) -> [CAAnimation] {

@@ -14,7 +14,7 @@ final class GPUEncoder: @unchecked Sendable {
     }
     private var models: [Window: MLModel] = [:]
     private var predictions = 0
-    private let trace = ProcessInfo.processInfo.environment["KEYMIC_GPU_TRACE"] == "1"
+    private let trace = ProcessInfo.processInfo.environment["TINYSR_GPU_TRACE"] == "1"
 
     static var count: Int { shared.lock.withLock { shared.predictions } }
 
@@ -32,7 +32,7 @@ final class GPUEncoder: @unchecked Sendable {
         // Publish each function only after its first Metal prediction.
         // Dictation can start while Core ML prepares the other window.
         warm(.full, from: url)
-        keymic_set_encoder { language, input, frames, output, rows in
+        tinysr_set_encoder { language, input, frames, output, rows in
             guard let input, let output, (320...Window.full.rawValue).contains(frames),
                   (0..<3).contains(language), rows == ((frames - 7) / 2 + 1) / 2 else { return 0 }
             return autoreleasepool {
@@ -53,7 +53,7 @@ final class GPUEncoder: @unchecked Sendable {
             guard try predict(model, window, 0, silence, window.rawValue, &output, window.outputRows) else { return }
             lock.withLock { models[window] = model }
         } catch {
-            NSLog("KeyMic Core ML startup failed for %d frames: %@", window.rawValue, error.localizedDescription)
+            NSLog("TinySR Core ML startup failed for %d frames: %@", window.rawValue, error.localizedDescription)
         }
     }
 
@@ -69,7 +69,7 @@ final class GPUEncoder: @unchecked Sendable {
                     return 1
                 }
             } catch {
-                NSLog("KeyMic Core ML prediction failed: %@", error.localizedDescription)
+                NSLog("TinySR Core ML prediction failed: %@", error.localizedDescription)
             }
             models[window] = nil
             return 0

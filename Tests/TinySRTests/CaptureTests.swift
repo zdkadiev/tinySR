@@ -2,7 +2,7 @@ import os
 import AppKit
 import AVFoundation
 import Testing
-@testable import KeyMic
+@testable import TinySR
 
 /// A hardware-free input with a real converter and the same tap boundary as AVAudioEngine.
 private final class FixtureMicrophone: RecordingInput {
@@ -91,7 +91,7 @@ private final class FixtureMicrophone: RecordingInput {
 
 @MainActor @Test func toggleWaitsForHardwareAndStopsOnlyOnTheSecondPress() async throws {
     _ = NSApplication.shared
-    let suite = "KeyMic.Capture.\(UUID().uuidString)"
+    let suite = "TinySR.Capture.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let opens = OSAllocatedUnfairLock(initialState: 0)
@@ -146,7 +146,7 @@ private final class FixtureMicrophone: RecordingInput {
 }
 
 @MainActor @Test func onReleaseBuffersAudioWithoutOpeningALiveSession() async throws {
-    let name = "KeyMic.Capture.\(UUID().uuidString)"
+    let name = "TinySR.Capture.\(UUID().uuidString)"
     let store = try #require(UserDefaults(suiteName: name))
     defer { store.removePersistentDomain(forName: name) }
     let settings = Preferences(store: store)

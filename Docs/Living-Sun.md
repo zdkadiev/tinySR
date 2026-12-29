@@ -1,10 +1,10 @@
 # Living Sun measurement notes
 
-Measured on 29 December 2026 on an Apple M4 Pro, macOS 26.7.3, Swift 6.3.3, built-in 2× display with a 120 Hz maximum. Low Power Mode was off. The release comparison uses the exact indicator source at `50df13e`. Both renderers were compiled with `swiftc -O` and hosted in identical accessory apps. The existing installation was never launched or replaced by the benchmark.
+Measured on 29 December 2026 on an Apple M4 Pro, macOS 26.7.3, Swift 6.3.3, built-in 2× display with a 120 Hz maximum. Low Power Mode was off. The release comparison uses the exact indicator source at `a2cbd5c`. Both renderers were compiled with `swiftc -O` and hosted in identical accessory apps. The existing installation was never launched or replaced by the benchmark.
 
 ## Frame pacing
 
-Each state ran for eight seconds. `make benchmark-indicator` runs two separate observations. The first uses a main-thread display link with the requested frame range. The second polls `NSScreen.lastDisplayUpdateTimestamp` every 2 ms without requesting a refresh rate. These timestamps describe the screen, including other visible apps. They cannot prove that every individual layer was presented on every refresh. Neither probe ships in KeyMic.
+Each state ran for eight seconds. `make benchmark-indicator` runs two separate observations. The first uses a main-thread display link with the requested frame range. The second polls `NSScreen.lastDisplayUpdateTimestamp` every 2 ms without requesting a refresh rate. These timestamps describe the screen, including other visible apps. They cannot prove that every individual layer was presented on every refresh. Neither probe ships in TinySR.
 
 | State | Requested | Callback median | Callback p99 | Longest callback gap | Passive screen median | Longest screen gap |
 |---|---:|---:|---:|---:|---:|---:|
@@ -14,7 +14,7 @@ Each state ran for eight seconds. `make benchmark-indicator` runs two separate o
 
 The display-link run averaged 60.00, 120.02 and 60.00 Hz respectively. The passive run averaged 67.37, 116.87 and 67.36 Hz. Individual intervals exceeded the 8.33 and 16.67 ms budgets. The longest speaking update on the application thread was 3.54 ms. None of the observed gaps during these runs exceeded 50 ms.
 
-An early build took 76.8 ms to construct and show the panel on its first activation. KeyMic now prepares the hidden panel at launch. Cold setup can still cost more than 50 ms before any animation begins. After the pacing run, texture allocation moved to first use to reduce the launch footprint. The steady animation path is unchanged. The resource run below includes this final change.
+An early build took 76.8 ms to construct and show the panel on its first activation. TinySR now prepares the hidden panel at launch. Cold setup can still cost more than 50 ms before any animation begins. After the pacing run, texture allocation moved to first use to reduce the launch footprint. The steady animation path is unchanged. The resource run below includes this final change.
 
 ## Stress checks
 

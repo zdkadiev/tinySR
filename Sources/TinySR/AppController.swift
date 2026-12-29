@@ -100,7 +100,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func bind(_ key: Shortcut) throws {
         gate = ShortcutGate()
-        setIcon("waveform", title: "KeyMic · \(key.display)")
+        setIcon("circle.fill", title: "TinySR · \(key.display)")
         awaitingAccessibility = false
         do {
             try shortcut.register(key)
@@ -111,7 +111,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func setIcon(_ symbol: String, title: String) {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        var image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        if symbol == "circle.fill" {
+            image = image?.withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
+        }
         image?.isTemplate = true
         statusItem?.button?.image = image
         statusItem?.button?.toolTip = title
@@ -268,7 +271,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func restoreIcon() {
-        setIcon("waveform", title: "KeyMic · \(settings.shortcut.display)")
+        setIcon("circle.fill", title: "TinySR · \(settings.shortcut.display)")
     }
 
     private func discard(reportRetainedText: Bool = false) {

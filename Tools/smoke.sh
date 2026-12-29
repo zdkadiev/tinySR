@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app="${KEYMIC_APP:-$PWD/dist/KeyMic.app}"
-binary="$app/Contents/MacOS/KeyMic"
+app="${TINYSR_APP:-$PWD/dist/TinySR.app}"
+binary="$app/Contents/MacOS/TinySR"
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 codesign --verify --strict "$app"
@@ -33,6 +33,6 @@ fi
 echo "Native transcription and bundle checks passed."
 if [[ "${1:-}" == --measure ]]; then
     swiftc -parse-as-library -O -swift-version 6 -I Sources/CTinyASR -L .deps/tinyasr/target/release \
-        Sources/KeyMic/{Audio,Recognition,SpeechAnalyzer,Indicator/SpeechLevels}.swift Tools/Measure.swift -o "$dir/measure"
+        Sources/TinySR/{Audio,Recognition,SpeechAnalyzer,Indicator/SpeechLevels}.swift Tools/Measure.swift -o "$dir/measure"
     "$dir/measure" "$app/Contents/Resources/Models" "$dir"/{en,ru}.wav
 fi

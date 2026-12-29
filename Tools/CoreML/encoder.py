@@ -1,4 +1,4 @@
-"""Zipformer2 acoustic encoder for KeyMic's pinned EN/RU/UK model.
+"""Zipformer2 acoustic encoder for TinySR's pinned EN/RU/UK model.
 
 The host provides 80-bin log-mel features and a language index.
 One padded input serves all supported full-context lengths.

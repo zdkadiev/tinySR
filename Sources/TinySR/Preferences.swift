@@ -17,6 +17,16 @@ final class Preferences {
     var language: Language { didSet { store.set(language.rawValue, forKey: "language") } }
     var dictationSounds: Bool { didSet { store.set(dictationSounds, forKey: "dictationSounds") } }
 
+    static func migrateSettings(in store: UserDefaults, from domain: String) {
+        guard !store.bool(forKey: "didMigrateSettings"),
+              let previous = store.persistentDomain(forName: domain) else { return }
+        let keys = ["shortcut", "mode", "outputTiming", "language", "dictationSounds", "completionSound"]
+        for key in keys where store.object(forKey: key) == nil {
+            if let value = previous[key] { store.set(value, forKey: key) }
+        }
+        store.set(true, forKey: "didMigrateSettings")
+    }
+
     init(store: UserDefaults = .standard) {
         self.store = store
         shortcut = store.data(forKey: "shortcut").flatMap(Shortcut.restore)
@@ -137,8 +147,8 @@ final class SettingsPanel: NSViewController {
         divide()
         button(microphone.button, title: "Allow", action: #selector(allowMicrophone))
         button(insertion.button, title: "Enable…", action: #selector(allowInsertion))
-        microphone.button.toolTip = "Allow KeyMic to record speech"
-        insertion.button.toolTip = "Allow KeyMic to type into the focused editor"
+        microphone.button.toolTip = "Allow TinySR to record speech"
+        insertion.button.toolTip = "Allow TinySR to type into the focused editor"
         row([icon("mic"), NSTextField(labelWithString: "Microphone"), spacer(), microphone])
         row([icon("accessibility"), NSTextField(labelWithString: "Accessibility"), spacer(), insertion])
         divide()

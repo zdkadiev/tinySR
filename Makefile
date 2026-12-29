@@ -26,10 +26,10 @@ benchmark-indicator:
 stress-indicator: prepare
 	Tools/benchmark-indicator.sh --stress $(STRESS_ARGS)
 
-preview: .build/KeyMicPreview
+preview: .build/TinySRPreview
 	$< $(PREVIEW_ARGS)
 
-.build/KeyMicPreview: Sources/KeyMic/Indicator.swift $(wildcard Sources/KeyMic/Indicator/*.swift) Tools/SimulatedSpeech.swift Tools/Preview.swift
+.build/TinySRPreview: Sources/TinySR/Indicator.swift $(wildcard Sources/TinySR/Indicator/*.swift) Tools/SimulatedSpeech.swift Tools/Preview.swift
 	mkdir -p .build
 	MACOSX_DEPLOYMENT_TARGET=14.0 swiftc -parse-as-library -O -swift-version 6 $^ -o $@
 

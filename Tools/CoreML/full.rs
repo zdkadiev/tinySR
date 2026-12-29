@@ -4,7 +4,7 @@ type FullEncoder = extern "C" fn(usize, *const f32, usize, *mut f32, usize) -> i
 static FULL_ENCODER: std::sync::OnceLock<FullEncoder> = std::sync::OnceLock::new();
 
 #[unsafe(no_mangle)]
-pub extern "C" fn keymic_set_encoder(encode: FullEncoder) {
+pub extern "C" fn tinysr_set_encoder(encode: FullEncoder) {
     let _ = FULL_ENCODER.set(encode);
 }
 

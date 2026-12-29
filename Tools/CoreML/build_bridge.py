@@ -55,7 +55,7 @@ replace(
         }""",
 )
 
-# KeyMic uses the greedy streaming tail only in revisable editors. For
+# TinySR uses the greedy streaming tail only in revisable editors. For
 # append-only sessions use TinyASR's existing full-context-only path: VAD
 # drives preview refreshes and end-of-speech passes still use the full beam.
 replace(

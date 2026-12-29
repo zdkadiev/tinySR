@@ -1,100 +1,26 @@
-# KeyMic
+# <img src="Docs/dot.png" alt="" width="28" height="28"> TinySR
 
-Offline dictation for macOS. One global shortcut inserts speech into the focused editor at the caret. KeyMic never presses Return.
+Offline dictation for macOS. Press **⌥ Space**, speak in English or Russian, then press again to finish. TinySR types at your cursor and never presses Return.
 
-## First use
+## Install
 
-1. Open `~/Applications/KeyMic.app`. KeyMic asks for Accessibility access at startup if it needs it. Approve access in System Settings so it can type into the focused editor. Without access, dictation goes to the clipboard.
-2. Open the waveform menu and click **Allow** beside Microphone. Choose **Auto** to detect English or Russian for each recording. In editors that allow revisions, KeyMic can correct the initial choice when you finish. Select 🇺🇸 English or 🇷🇺 Russian to fix the language for short phrases.
-3. Focus an editor. The default shortcut is **⌥ Space**. In **Toggle** mode (the default), press once to start, wait for Earth to appear, then speak. Press again to finish. Select **Hold to talk** to record while holding the shortcut and finish on release. A recording stops at five minutes.
-4. Choose **Live** (the default) to type as you speak or **On Release** to insert the full transcript once recording stops. In **Toggle** mode, the second press ends the recording. **Dictation sounds** plays one tone when the microphone is ready and another when it stops.
-
-## Shortcuts
-
-Click the pencil in the waveform menu to change the shortcut. Press Escape to cancel.
-
-- Press a modified key, a function key (F1–F20), or two keys together. Pairs can include two ordinary keys or two modifiers. Release either key to finish in hold mode. A chosen shortcut can replace another app’s normal keyboard action.
-- Double-tap one key, including a modifier. In hold mode, keep the second press down as you speak. In toggle mode, double-tap again to finish.
-- To set **Force Click**, press firmly with one finger on a Force Touch trackpad while the shortcut field says **Listening…**. Release to save it. Ease off to finish in hold mode, or lift fully before the next press in toggle mode. The active app may also perform its own Force Click action. KeyMic listens for the system pressure event and, on supported built-in trackpads, can also recognize a firm physical click directly. This fallback uses the optional macOS MultitouchSupport framework while recording a shortcut or using Force Click. It reads touch state and force, without storing contact data. Its thresholds may differ from the system’s second click. If unavailable, KeyMic relies on system pressure events.
-
-KeyMic registers conventional hotkeys with macOS. For paired keys and double taps, it uses an Accessibility-authorized event tap only while that shortcut is selected. Left and right modifiers are distinct for these gestures. Press the keys within 350 ms. KeyMic briefly defers a possible matching ordinary key and forwards it if the gesture misses. Choose modifiers to avoid delaying ordinary typing. KeyMic doesn't save keystrokes.
-
-## Text output
-
-- In **On Release**, KeyMic buffers audio in memory and starts transcription when recording ends. It checks the original field and selection before inserting the result.
-- In **Live**, with an empty selection in an editor that exposes a writable caret range, KeyMic updates the text as it hears you. It replaces only the changed suffix of its previous draft. At the end it checks the full recording and applies corrections once.
-- In **Live**, when a terminal or other app hides the caret range, KeyMic starts with a short phrase. Once a phrase is underway, a single stable word can follow. Each word must agree across two recognition passes. KeyMic keeps one word for context when timing agrees closely or the GPU build reports high token scores in both passes. It keeps three when the alignment is uncertain or words repeat. Short phrases may appear only when you finish. Already inserted words cannot be corrected in these fields. KeyMic never guesses a number of characters to erase.
-- If you selected text before recording, KeyMic waits until the end to replace that selection. If you move to another app, switch fields, or change the reported editor caret position, the indicator warns that insertion has stopped. In a Rex terminal, an empty screen cursor may shift when the terminal redraws or scrolls. KeyMic keeps appending in the original window and field while the selection stays empty. It never uses those screen offsets to select or delete text.
-- Click the menu bar icon to discard a recording. KeyMic removes a draft only if it can still verify the original field, caret, and exact text. Committed text in a terminal stays in place.
-- After a local update, check that **Accessibility** says **Enabled**. If the switch in System Settings disagrees, see [Repair permissions after an update](#repair-permissions-after-an-update).
-
-## Living Sun
-
-The sun breathes from the center out. Speech expands the corona horizontally while the textured disk stays round. The three speech bands drive the disk, curling flames, and glow independently. Colors converge during transcription. Successful delivery ends with a pulse and fade. The **Dictation sounds** switch controls the two recording cues. It defaults to on and respects an existing mute setting. KeyMic uses the installed macOS dictation sounds when available and falls back to Tink and Pop. Cancellation stays silent.
-
-Earth marks the first captured samples. It starts at twelve o’clock, eases clockwise one tick each second and completes a lap every minute. The orbit's tilt and proportions vary between recordings. The globe turns on an inclined axis with independently drifting clouds and a sunlit hemisphere. The panel is click-through and never takes keyboard focus.
-
-The indicator follows local time, appearance, Low Power Mode, Reduce Motion, Reduce Transparency, and Increase Contrast. Reduce Motion keeps Earth still and shows speech through light changes. The built-in display's backlight influences the palette when macOS exposes it through IOKit. Other displays use neutral brightness.
-
-### Preview without installing
-
-Run `make preview` on macOS 14 or newer with Swift 6. This builds the same AppKit and Core Animation renderer with simulated levels. It requires no Rust, models, microphone, Accessibility access, or global shortcut. Close the controls to quit.
-
-- **Cycle** shows a full one-minute orbit through five times of day with pauses and simulated speech, followed by processing, completion and a separate silent cancellation. Select a stage to hold it or replay a transition. Choose **Cycle** again to resume.
-- Change the palette, appearance, power, motion, or sound in the preview without changing KeyMic or system settings.
-- `make preview PREVIEW_ARGS=--once` runs one automatic pass without the controls and exits.
-
-## How it works
-
-The menu bar app uses Swift, AppKit, AVAudioEngine, AVAudioConverter, and the macOS hotkey API. It converts microphone input to mono 16 kHz floats in memory. [TinyASR](https://github.com/dkaraush/tinyasr) is compiled into the native executable. The bundled [Telegram model](https://huggingface.co/TelegramMessenger/TinyASR) is `en-ru-uk.tzf`, with Silero for voice activity detection and TinyLID for language detection. A single consumer feeds microphone chunks to TinyASR’s live session. Editors that support corrections use low-CPU previews with up to four workers. The final pass reuses the loaded weights. Append-only fields use more frequent full-context passes with up to six native workers. KeyMic uses the model’s word timestamps to avoid resending earlier phrases and releases its audio buffer after the first irreversible phrase. The Rust model and workers are released after each dictation.
-
-Accelerate measures loudness and three frequency bands from the same converted samples. A 512-sample Hann window spans 32 ms. The UI reads levels at 20 Hz and Core Animation interpolates between measurements. The compositor runs the independent motion cycles and queued OKLCH colors. Each activation gets a fresh seed. Hiding the panel cancels pending work and removes layer and mask animations.
-
-KeyMic needs no server, runtime downloads, Python installation, or API key. The microphone is inactive while idle. KeyMic writes no microphone recordings or transcript history to disk.
-
-KeyMic checks the application, window, focus, and available selection information before insertion. It skips recognized secure fields. It reads back only the dictated range to verify corrections. It uses native text replacement when supported. Apps that require ⌘V use a temporary local clipboard entry for each update. KeyMic restores readable clipboard data up to 4 MiB when permitted, unless you copied something else meanwhile. If the previous contents cannot be restored, the completed transcript may remain on the clipboard. Clipboard managers may also retain text.
-
-### GPU build
-
-Run `make gpu` on Apple silicon with `uv` installed. It generates and compiles the full-context encoder from the pinned model and tests `dist/gpu/KeyMic.app`. Quit KeyMic and run `Tools/install.sh --coreml` to install this build. The standard `make install` builds the CPU version.
-
-Core ML warms up in the background and keeps the encoder in memory. It uses CPU and GPU compute for full-context windows of about 3.2 to 16 seconds. Rust handles streaming chunks, other lengths, voice detection, language detection, and token decoding. Recording length is independent of the window size. If the GPU is unavailable or prediction fails, Rust handles the window. See [GPU build and benchmarks](Tools/CoreML/README.md).
-
-## Repair permissions after an update
-
-If macOS shows KeyMic switched on while KeyMic still says **Enable…**, the permission may refer to a previous build. [Apple ties ad hoc signatures to a particular build](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). Switching the existing entry off and on can leave the old signature in place.
-
-1. Quit KeyMic. Open **System Settings → Privacy & Security → Accessibility**, select the old KeyMic row, and click **−**. Click **+** and select `~/Applications/KeyMic.app`. Use the installed copy, even if a build directory also contains an app with the same name.
-2. If the old entry persists, use the [per-app reset](https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos). Run only the command for the affected permission. It removes the previous decision for KeyMic and lets macOS ask again.
-   ```sh
-   tccutil reset Accessibility local.keymic.dictation
-   tccutil reset Microphone local.keymic.dictation
-   ```
-3. Reopen KeyMic. Use **Enable…** for Accessibility and **Allow** for Microphone as needed. Approve the macOS prompts. Reopen the waveform menu and verify that Accessibility says **Enabled** and Microphone says **Allowed**.
-
-The installer compares the replacement app against the installed version’s signing requirement and warns if it changes. It never resets permissions automatically. For repeat builds, use the same Apple Development or Developer ID signing identity via `SIGN_IDENTITY`.
-
-## Build and verify
-
-macOS 14 or newer, Swift 6 with Apple Command Line Tools or Xcode, Git, and Rust with the 2024 edition. The first build fetches a pinned TinyASR revision with a sparse checkout. Cargo builds the library offline. Model checksums are in [Resources/Models.sha256](Resources/Models.sha256). The original model in Downloads is optional after building.
+Requires macOS 14 or later, Swift 6, Git and Rust with the 2024 edition.
 
 ```sh
-make check
+git clone https://github.com/zdkadiev/TinySR.git
+cd TinySR
 make install
-open "$HOME/Applications/KeyMic.app"
+open "$HOME/Applications/TinySR.app"
 ```
 
-To use an existing copy of the exact model during a build, run `KEYMIC_MODEL="$HOME/Downloads/en-ru-uk.tzf" make check`. The app bundle is created under `dist/KeyMic.app`. Quit KeyMic before updating. Local builds are ad hoc signed by default. After a rebuild, macOS may require you to re-enable Accessibility for the new build. Set `SIGN_IDENTITY` to a local signing identity if desired.
+The first build downloads the speech models. Dictation runs on your Mac without an account or API key.
 
-- `make test` exercises the shortcut, settings, audio conversion, silence, errors, isolated pasteboards, native text views, and live recognition using the Samantha, Milena, and Lesya system voices.
-- `KEYMIC_REALTIME=1 make test` feeds the integration test at speaking speed and reports when text first appeared.
-- `make check` also verifies the signed bundle, system library dependencies, model checksums, automatic versus manual recognition, and installer warnings with temporary signed test bundles.
-- `make benchmark` times seven in-process recognition passes per generated clip, including model loading. It excludes microphone startup and text insertion.
-- `make benchmark-indicator` compares the original indicator from `50df13e` with the current renderer, then samples display pacing. See the [M4 Pro measurements](Docs/Living-Sun.md). The benchmark needs Git history and a visible display. Set `SAMPLE_SECONDS` to change the default eight seconds per state.
-- `Tools/benchmark-indicator.sh --hidden` checks for leftover animations and measures 20 seconds of hidden renderer activity with LLVM coverage counters.
-- `make stress-indicator` exercises real recognition on synthesized speech, a private text view and pasteboard, delayed Accessibility work, and 80 rapid restarts. Add `STRESS_ARGS=--microphone` to start and immediately stop the actual input six times if already authorized. The test discards the captured samples.
-- To transcribe a local audio file of up to five minutes, run `~/Applications/KeyMic.app/Contents/MacOS/KeyMic --transcribe "file.wav" auto`. Language choices are `auto`, `en`, and `ru`.
+## Use
 
-For a live check, put the caret between two words in TextEdit. Dictate a sentence and verify interim edits before finishing, with the original surrounding text intact. Try canceling, moving the caret, and switching to another editor before finishing. The other editor should stay unchanged.
+1. Allow **Microphone** access to record and **Accessibility** access to type into other apps.
+2. Place the cursor in an editor. Press **⌥ Space** and start speaking when Earth appears beside the sun.
+3. Press **⌥ Space** again to finish. Click the menu bar dot to change the shortcut, language or recording mode.
 
-See [third-party notices](Resources/Notices.txt) for TinyASR, its models, and Silero VAD.
+**Auto** detects English or Russian for each recording. Choose **Live** to see words as you speak or **On Release** to insert the full transcript when you finish.
+
+[User guide](Docs/Guide.md) · [Core ML build](Tools/CoreML/README.md) · [Third-party notices](Resources/Notices.txt)

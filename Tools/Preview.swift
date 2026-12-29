@@ -34,7 +34,7 @@ private final class Preview: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        window.title = "KeyMic · Living Sun"
+        window.title = "TinySR · Living Sun"
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.isFloatingPanel = true

@@ -132,7 +132,7 @@ final class GlobalShortcut {
         }
     }
 
-    private static let signature: OSType = 0x4B4D4943 // KMIC
+    private static let signature: OSType = 0x54595352 // TYSR
     private var handler: EventHandlerRef?
     private var registration: EventHotKeyRef?
     private var gestureTap: GestureTap?

@@ -1,6 +1,6 @@
 import AppKit
 import Testing
-@testable import KeyMic
+@testable import TinySR
 
 @MainActor @Test func pasteRestoresMultipleFormatsAndItems() throws {
     let board = NSPasteboard.withUniqueName()

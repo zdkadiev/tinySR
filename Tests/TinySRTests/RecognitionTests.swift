@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import KeyMic
+@testable import TinySR
 
 @Test func joinsPunctuationAcrossChunks() throws {
     var words = WordStream()

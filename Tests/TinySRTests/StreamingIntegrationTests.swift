@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 import Testing
-@testable import KeyMic
+@testable import TinySR
 
 private let testModels = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".deps/models")
@@ -23,7 +23,7 @@ private func speechFile(voice: String, phrase: String) throws -> URL {
         ("Samantha", "Please open the project and run all the tests before the next release.", .english, "project"),
         ("Milena", "Привет, как дела? Проверь, пожалуйста, последние изменения в проекте и запусти все тесты.", .russian, "проект")
     ]
-    let realtime = ProcessInfo.processInfo.environment["KEYMIC_REALTIME"] == "1"
+    let realtime = ProcessInfo.processInfo.environment["TINYSR_REALTIME"] == "1"
     for (voice, phrase, language, keyword) in fixtures {
         let url = try speechFile(voice: voice, phrase: phrase)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -158,7 +158,7 @@ private func speechFile(voice: String, phrase: String) throws -> URL {
         continuation.finish()
         task.cancel()
     }
-    let realtime = ProcessInfo.processInfo.environment["KEYMIC_REALTIME"] == "1"
+    let realtime = ProcessInfo.processInfo.environment["TINYSR_REALTIME"] == "1"
     let start = ContinuousClock.now
     let chunk = Recognizer.sampleRate / 10
     for offset in stride(from: 0, to: audio.count, by: chunk) {

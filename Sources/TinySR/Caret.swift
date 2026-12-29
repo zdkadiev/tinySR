@@ -22,7 +22,7 @@ struct CaretEdit: Equatable {
     }
 }
 
-/// Read only what KeyMic has already written. No full-document reads.
+/// Read only what TinySR has already written. No full-document reads.
 protocol CaretDestination: AnyObject, Sendable {
     var focused: Bool { get async }
     var selection: NSRange? { get async }

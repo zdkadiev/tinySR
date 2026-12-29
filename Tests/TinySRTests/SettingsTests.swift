@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Testing
-@testable import KeyMic
+@testable import TinySR
 
 // AppKit has no public pressure-event factory. Exercise the local event
 // monitor without requiring a Force Touch trackpad on the test machine.
@@ -15,7 +15,7 @@ private final class ShortcutPressureEvent: NSEvent {
 
 @MainActor
 private func temporaryPreferences() -> (String, UserDefaults) {
-    let name = "KeyMic.Tests.\(UUID().uuidString)"
+    let name = "TinySR.Tests.\(UUID().uuidString)"
     return (name, UserDefaults(suiteName: name)!)
 }
 
@@ -40,6 +40,37 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     #expect(next.shortcut == settings.shortcut)
     store.set(Data([0]), forKey: "shortcut")
     #expect(Preferences(store: store).shortcut == .initial)
+}
+
+@MainActor @Test func renamingPreservesDictationSettingsOnce() {
+    let (oldName, old) = temporaryPreferences()
+    let (name, store) = temporaryPreferences()
+    defer {
+        old.removePersistentDomain(forName: oldName)
+        store.removePersistentDomain(forName: name)
+    }
+    let previous = Preferences(store: old)
+    previous.shortcut = .forceClick
+    previous.language = .russian
+    previous.mode = .hold
+    previous.output = .onRelease
+    previous.dictationSounds = false
+    old.set("unused", forKey: "unrelated")
+    store.set("en", forKey: "language")
+
+    Preferences.migrateSettings(in: store, from: oldName)
+    let migrated = Preferences(store: store)
+    #expect(migrated.shortcut == .forceClick)
+    #expect(migrated.language == .english)
+    #expect(migrated.mode == .hold)
+    #expect(migrated.output == .onRelease)
+    #expect(!migrated.dictationSounds)
+    #expect(store.object(forKey: "unrelated") == nil)
+
+    store.removeObject(forKey: "shortcut")
+    Preferences.migrateSettings(in: store, from: oldName)
+    #expect(Preferences(store: store).shortcut == .initial)
+    #expect(Preferences(store: old).shortcut == .forceClick)
 }
 
 @MainActor @Test func automaticLanguageReplacesTheRetiredLanguage() {
@@ -80,7 +111,7 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     }
 
     func preview(_ prefix: String = "") throws {
-        guard let folder = ProcessInfo.processInfo.environment["KEYMIC_PREVIEW"] else { return }
+        guard let folder = ProcessInfo.processInfo.environment["TINYSR_PREVIEW"] else { return }
         window.setContentSize(panel.preferredContentSize)
         window.contentView?.layoutSubtreeIfNeeded()
         let path = URL(fileURLWithPath: folder, isDirectory: true)
