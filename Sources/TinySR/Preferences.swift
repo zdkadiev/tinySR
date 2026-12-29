@@ -81,13 +81,12 @@ final class SettingsPanel: NSViewController {
         stack.alignment = .leading
         stack.spacing = 12
         stack.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 14, right: 20)
-        let content = NSView()
-        view = GlassContent.wrap(content, radius: 26)
+        view = NSView()
         stack.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(stack)
+        view.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            stack.topAnchor.constraint(equalTo: content.topAnchor)
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stack.topAnchor.constraint(equalTo: view.topAnchor)
         ])
 
         let rowWidth: CGFloat = 320
@@ -222,10 +221,7 @@ final class SettingsPanel: NSViewController {
         shortcut.toolTip = listening ? nil : "Click to record a new shortcut"
         errorLabel.isHidden = panelError == nil
         errorLabel.stringValue = panelError ?? ""
-        let size = stack.fittingSize
-        guard size != preferredContentSize else { return }
-        preferredContentSize = size
-        (view.window as? SettingsWindow)?.fitMenu()
+        preferredContentSize = stack.fittingSize
     }
 
     func showError(_ message: String?) {

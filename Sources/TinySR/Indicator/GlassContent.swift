@@ -1,6 +1,6 @@
 import AppKit
 
-/// The panel and the alerts each have a single glass surface, right against the desktop.
+/// Native material for floating notices and the in-recording warning.
 @MainActor
 enum GlassContent {
     static func wrap(_ content: NSView, radius: CGFloat) -> NSView {

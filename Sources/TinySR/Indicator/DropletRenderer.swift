@@ -234,9 +234,9 @@ final class DropletRenderer {
         }
         let gold = OKLCH(0.90, 0.19, 84).color
         let amber = OKLCH(0.76, 0.22, 53).color
-        let ember = OKLCH(0.62, 0.24, 31).color.copy(alpha: 0.81)!
+        let ember = OKLCH(0.49, 0.20, 26).color.copy(alpha: 0.92)!
         tint(layers.halo, frames.map {
-            [gold, amber, ember, $0[1].copy(alpha: 0.4)!, $0[2].copy(alpha: 0.14)!, $0[2].copy(alpha: 0)!]
+            [gold, amber, ember, $0[1].copy(alpha: 0.51)!, $0[2].copy(alpha: 0.19)!, $0[2].copy(alpha: 0)!]
         })
     }
 
@@ -284,7 +284,8 @@ final class DropletRenderer {
             loop(layer, "transform.scale", [0.96, 1.04, 0.96], period,
                  enabled: moving, origin: origin + 0.16)
         }
-        loop(layers.halo, "transform.scale", [0.73, 1.0, 0.73], period,
+        // Keep the glow beyond the flame tips even at the low point of the pulse.
+        loop(layers.halo, "transform.scale", [0.84, 1.0, 0.84], period,
              enabled: moving && !layers.halo.isHidden, origin: origin + 0.31)
         let orbit = (0...20).map { i in
             let t = Double(i) * .pi / 10

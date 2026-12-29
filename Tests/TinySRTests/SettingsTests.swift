@@ -83,41 +83,19 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     #expect(Language(rawValue: "uk") == nil)
 }
 
-@MainActor @Test func glassMenuResizesBelowItsAnchorAndCancelsShortcutCapture() throws {
+@MainActor @Test func settingsSizeTracksErrorsInANativePopover() {
     _ = NSApplication.shared
     let (name, store) = temporaryPreferences()
     defer { store.removePersistentDomain(forName: name) }
-    let settings = Preferences(store: store)
-    let panel = SettingsPanel(settings: settings)
-    let window = SettingsWindow()
-    window.contentViewController = panel
-    defer { window.dismiss() }
-    #expect(!window.isOpaque && window.backgroundColor == .clear)
-    #expect(window.hasShadow && window.canBecomeKey)
-    #if compiler(>=6.2)
-    if #available(macOS 26, *) {
-        let glass = try #require(window.contentView as? NSGlassEffectView)
-        #expect(glass.style == .regular)
-        #expect(glass.tintColor == nil)
-        let content = try #require(glass.contentView)
-        #expect(content.isMember(of: NSView.self))
-    }
-    #endif
-
-    window.fitMenu()
-    let initial = window.frame
-    #expect(initial.size == panel.preferredContentSize)
+    let panel = SettingsPanel(settings: Preferences(store: store))
+    // AppKit supplies the popover material. The settings view must stay plain.
+    #expect(panel.view.isMember(of: NSView.self))
+    let initial = panel.preferredContentSize
     panel.showError("This shortcut is already taken. Choose a different shortcut and try again.")
-    #expect(window.frame.maxY == initial.maxY)
-    #expect(window.frame.height > initial.height)
+    #expect(panel.preferredContentSize.width == initial.width)
+    #expect(panel.preferredContentSize.height > initial.height)
     panel.showError(nil)
-    #expect(window.frame == initial)
-
-    var restored: [Shortcut] = []
-    panel.onRegister = { restored.append($0) }
-    panel.startRecordingShortcut()
-    window.cancelOperation(nil)
-    #expect(restored == [settings.shortcut])
+    #expect(panel.preferredContentSize == initial)
 }
 
 @MainActor @Test func settingsFitAndCaptureALocalKey() async throws {
@@ -155,8 +133,7 @@ private func temporaryPreferences() -> (String, UserDefaults) {
         for (appearance, title) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             window.appearance = NSAppearance(named: appearance)
             window.backgroundColor = NSColor.windowBackgroundColor
-            // The compositor draws glass separately. Cache the controls inside it.
-            let view = try #require(descendants(panel.view).first { $0 is NSStackView })
+            let view = panel.view
             view.wantsLayer = true
             window.effectiveAppearance.performAsCurrentDrawingAppearance {
                 view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor

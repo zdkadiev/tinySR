@@ -245,6 +245,45 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
     #expect(rgba[3] == 0)
 }
 
+@MainActor @Test func haloRemainsVisibleBeyondTheFlamesAndFadesBeforeThePanelEdge() throws {
+    let sun = DropletRenderer()
+    sun.activate(in: DropletEnvironment(hour: 16), seed: 1.04)
+    defer { sun.stop() }
+    let body = try #require(sun.root.sublayers?.first)
+    let halo = try #require(body.sublayers?.first as? CAGradientLayer)
+    let pulse = try #require(halo.animation(forKey: "transform.scale") as? CAKeyframeAnimation)
+    let scales = try #require(pulse.values as? [Double])
+    let minimum = try #require(scales.min())
+    let maximum = try #require(scales.max())
+    try #require(minimum > 0 && minimum < maximum)
+
+    // Render the halo alone so a passing flame or the planet can't mask a weak glow.
+    for scale in [1, 2] {
+        let side = Int(halo.bounds.width) * scale
+        let context = try #require(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+            bytesPerRow: 4 * side, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        halo.render(in: context)
+        let pixels = try #require(context.data?.assumingMemoryBound(to: UInt8.self))
+        let x = side / 2 + Int(32 * Double(scale) / minimum)
+        try #require(x < side)
+        let alpha = pixels[4 * (side / 2 * side + x) + 3]
+        #expect(alpha > 25)
+        #expect(pixels[4 * (side / 2 * side + side - 1) + 3] < 5)
+    }
+    sun.update(SpeechLevels(rms: 1, low: 1, mid: 1, high: 1))
+    let extent = body.convert(halo.frame, to: sun.root)
+    _ = NSApplication.shared
+    let panelSize = Indicator().panel.frame.size
+    #expect(extent.height * maximum < panelSize.height)
+    #expect(extent.width * maximum < panelSize.width)
+    sun.refresh(DropletEnvironment(reduceTransparency: true))
+    #expect(halo.isHidden)
+    sun.refresh(DropletEnvironment(increaseContrast: true))
+    #expect(halo.isHidden)
+}
+
 @MainActor @Test func eachActivationStartsWithDifferentFlameAndSurfaceMotion() throws {
     let droplet = DropletRenderer()
     func offset(_ seed: Double) throws -> Double {
