@@ -10,6 +10,7 @@ final class Dictation {
     private let outputTiming: OutputTiming
     private var target: InsertionTarget?
     private var writer: CaretWriter?
+    private var finalAudio: AsyncStream<[Float]>.Continuation?
     private var job: Task<Transcript, Error>?
     var ready = false
 
@@ -36,6 +37,14 @@ final class Dictation {
             }
         } else {
             try await capture.start(id)
+            try Task.checkCancellation()
+            // Only the finished buffer crosses this channel. Load the model
+            // on its owning task while the microphone records.
+            let (input, output) = AsyncStream<[Float]>.makeStream()
+            finalAudio = output
+            job = Task.detached(priority: .userInitiated) { [recognizer, language] in
+                try await recognizer.transcribeOnStop(input, language: language)
+            }
         }
     }
 
@@ -54,10 +63,10 @@ final class Dictation {
             await cancel()
             return nil
         }
-        let decoder = job ?? Task.detached(priority: .userInitiated) { [recognizer, language] in
-            try recognizer.transcribe(audio.samples, language: language)
-        }
-        job = decoder
+        guard let decoder = job else { throw CancellationError() }
+        finalAudio?.yield(audio.samples)
+        finalAudio?.finish()
+        finalAudio = nil
         return try await withTaskCancellationHandler {
             try await decoder.value
         } onCancel: { decoder.cancel() }
@@ -71,6 +80,8 @@ final class Dictation {
     @discardableResult
     func cancel() async -> Bool {
         job?.cancel()
+        finalAudio?.finish()
+        finalAudio = nil
         writer?.stopPreviews()
         _ = try? await capture.stop(id)
         // Let an in-flight AX edit complete before deciding what can be removed.

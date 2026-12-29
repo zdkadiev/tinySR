@@ -8,7 +8,7 @@ final class GPUEncoder: @unchecked Sendable {
     private static let shared = GPUEncoder()
     private let lock = NSLock()
     private enum Window: Int {
-        case short = 1007, full = 1607
+        case compact = 647, short = 1007, full = 1607
 
         var outputRows: Int { (rawValue - 7) / 4 }
     }
@@ -33,20 +33,25 @@ final class GPUEncoder: @unchecked Sendable {
         // Dictation can start while Core ML prepares the other window.
         warm(.full, from: url)
         tinysr_set_encoder { language, input, frames, output, rows in
-            guard let input, let output, (320...Window.full.rawValue).contains(frames),
+            guard let input, let output, (160...Window.full.rawValue).contains(frames),
                   (0..<3).contains(language), rows == ((frames - 7) / 2 + 1) / 2 else { return 0 }
             return autoreleasepool {
                 GPUEncoder.shared.encode(language, input, frames, output, rows)
             }
         }
-        if #available(macOS 15, *) { warm(.short, from: url) }
+        if #available(macOS 15, *) {
+            warm(.compact, from: url)
+            warm(.short, from: url)
+        }
     }
 
     private func warm(_ window: Window, from url: URL) {
         do {
             let config = MLModelConfiguration()
             config.computeUnits = .cpuAndGPU
-            if #available(macOS 15, *), window == .short { config.functionName = "short" }
+            if #available(macOS 15, *), window != .full {
+                config.functionName = window == .compact ? "compact" : "short"
+            }
             let model = try MLModel(contentsOf: url, configuration: config)
             let silence = [Float](repeating: 0, count: window.rawValue * 80)
             var output = [Float](repeating: 0, count: window.outputRows * 512)
@@ -60,7 +65,14 @@ final class GPUEncoder: @unchecked Sendable {
     private func encode(_ lang: Int, _ input: UnsafePointer<Float>, _ frames: Int,
                         _ output: UnsafeMutablePointer<Float>, _ rows: Int) -> Int32 {
         lock.withLock {
-            let window: Window = frames <= Window.short.rawValue && models[.short] != nil ? .short : .full
+            let window: Window
+            if frames <= Window.compact.rawValue, models[.compact] != nil {
+                window = .compact
+            } else if frames <= Window.short.rawValue, models[.short] != nil {
+                window = .short
+            } else {
+                window = .full
+            }
             guard let model = models[window] else { return 0 }
             do {
                 if try predict(model, window, lang, input, frames, output, rows) {

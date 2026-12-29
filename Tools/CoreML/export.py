@@ -1,4 +1,4 @@
-"""Compile two input sizes with shared weights where Core ML supports it."""
+"""Compile three input sizes with shared weights where Core ML supports it."""
 
 import platform
 from collections import Counter
@@ -16,6 +16,7 @@ from weights import ROOT
 PACKAGE = ROOT / ".build/encoder/Encoder.mlpackage"
 CAPACITY = 1607
 SHORT_CAPACITY = 1007
+COMPACT_CAPACITY = 647
 
 
 def export(capacity, destination):
@@ -49,10 +50,13 @@ def build():
     with TemporaryDirectory(dir=PACKAGE.parent) as tmp:
         full = Path(tmp) / "Full.mlpackage"
         short = Path(tmp) / "Short.mlpackage"
+        compact = Path(tmp) / "Compact.mlpackage"
         export(CAPACITY, full)
         export(SHORT_CAPACITY, short)
+        export(COMPACT_CAPACITY, compact)
         spec = ct.utils.MultiFunctionDescriptor(str(full))
         spec.add_function(str(short), "main", "short")
+        spec.add_function(str(compact), "main", "compact")
         spec.default_function_name = "main"
         ct.utils.save_multifunction(spec, str(PACKAGE))
 

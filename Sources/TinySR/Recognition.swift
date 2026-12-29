@@ -107,6 +107,16 @@ struct Recognizer: Sendable {
                              threads: appendOnly ? Self.phraseThreads : threads)
     }
 
+    func transcribeOnStop(_ audio: AsyncStream<[Float]>, language: Language) async throws -> Transcript {
+        try Task.checkCancellation()
+        let model = try loadModel()
+        for await samples in audio {
+            try Task.checkCancellation()
+            return try transcribe(samples, language: language, reusing: model)
+        }
+        throw CancellationError()
+    }
+
     func transcribe(_ samples: [Float], language: Language, reusing loaded: RecognitionModel? = nil) throws -> Transcript {
         guard !samples.isEmpty else { throw SpeechError.noSpeech }
         let selected = try language == .automatic ? detect(in: samples).language : language

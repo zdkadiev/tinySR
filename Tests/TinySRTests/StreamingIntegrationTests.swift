@@ -190,3 +190,25 @@ private func speechFile(voice: String, phrase: String) throws -> URL {
     #expect(result.text.lowercased().contains("thought"))
     #expect(result.text.components(separatedBy: "Please open").count == 2)
 }
+
+@Test func preparedReleaseTranscribesOnlyTheFinishedRecording() async throws {
+    let url = try speechFile(voice: "Samantha", phrase: "Please open the project before lunch.")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let audio = try SampleBuffer.read(url)
+    let engine = Recognizer(models: testModels)
+    let (input, output) = AsyncStream<[Float]>.makeStream()
+    let job = Task { try await engine.transcribeOnStop(input, language: .automatic) }
+    output.yield(audio)
+    output.finish()
+    let result = try await job.value
+    #expect(result.text.contains("project"))
+    #expect(try result == engine.transcribe(audio, language: .automatic))
+}
+
+@Test func discardedReleaseCannotReturnATranscript() async {
+    let engine = Recognizer(models: testModels)
+    let (input, output) = AsyncStream<[Float]>.makeStream()
+    let job = Task { try await engine.transcribeOnStop(input, language: .english) }
+    output.finish()
+    await #expect(throws: CancellationError.self) { try await job.value }
+}

@@ -218,6 +218,10 @@ extension Recognizer {
         reviseOnRelease: Bool,
         onUpdate: @Sendable (LiveText) async -> Void
     ) async throws -> Transcript {
+        // The microphone is already capturing. Prepare the Rust weights
+        // while Auto collects enough audio for language detection.
+        try Task.checkCancellation()
+        let model = try loadModel(appendOnly: !reviseOnRelease)
         var samples = [Float]()
         var decoder: LiveDecoder?
         var replayStart = 0
@@ -253,7 +257,6 @@ extension Recognizer {
                     }
                     selected = guess.language
                 }
-                let model = try loadModel(appendOnly: !reviseOnRelease)
                 decoder = try LiveDecoder(model: model, language: selected, appendOnly: !reviseOnRelease)
             }
             guard let decoder else { continue }
@@ -274,7 +277,6 @@ extension Recognizer {
         }
         // A short clip can end before language detection. Recheck the full recording
         // in revisable editors using the same weights, including in Auto mode.
-        let model = decoder?.model
         decoder = nil
         return try transcribe(samples, language: language, reusing: model)
     }
