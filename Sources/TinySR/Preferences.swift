@@ -81,8 +81,8 @@ final class SettingsPanel: NSViewController {
         stack.alignment = .leading
         stack.spacing = 12
         stack.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 14, right: 20)
-        let content = GlassContent(size: .zero, radius: 26)
-        view = content.wrapInGlass()
+        let content = NSView()
+        view = GlassContent.wrap(content, radius: 26)
         stack.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(stack)
         NSLayoutConstraint.activate([

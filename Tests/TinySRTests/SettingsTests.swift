@@ -98,7 +98,9 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     if #available(macOS 26, *) {
         let glass = try #require(window.contentView as? NSGlassEffectView)
         #expect(glass.style == .clear)
-        #expect(glass.contentView is GlassContent)
+        #expect(glass.tintColor == nil)
+        let content = try #require(glass.contentView)
+        #expect(content.isMember(of: NSView.self))
     }
     #endif
 
@@ -154,7 +156,7 @@ private func temporaryPreferences() -> (String, UserDefaults) {
             window.appearance = NSAppearance(named: appearance)
             window.backgroundColor = NSColor.windowBackgroundColor
             // The compositor draws glass separately. Cache the controls inside it.
-            let view = try #require(descendants(panel.view).first { $0 is GlassContent })
+            let view = try #require(descendants(panel.view).first { $0 is NSStackView })
             view.wantsLayer = true
             window.effectiveAppearance.performAsCurrentDrawingAppearance {
                 view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor

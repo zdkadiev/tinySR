@@ -19,7 +19,7 @@ enum NoticeView {
         let height = ceil(textSize.height)
         let size = NSSize(width: width + inset * 2 + iconWidth + gap, height: max(44, height + 22))
         let radius = min(size.height / 2, 22)
-        let content = GlassContent(size: size, radius: radius)
+        let content = NSView(frame: NSRect(origin: .zero, size: size))
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             ?? NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil)
         let glyph = NSImageView(frame: NSRect(x: inset, y: (size.height - iconWidth) / 2,
@@ -32,6 +32,6 @@ enum NoticeView {
         content.addSubview(glyph)
         content.addSubview(label)
 
-        return content.wrapInGlass()
+        return GlassContent.wrap(content, radius: radius)
     }
 }

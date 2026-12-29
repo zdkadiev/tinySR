@@ -128,7 +128,9 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
             if #available(macOS 26, *) {
                 let glass = try #require(root as? NSGlassEffectView)
                 #expect(glass.style == .clear)
+                #expect(glass.tintColor == nil)
                 content = try #require(glass.contentView)
+                #expect(content.isMember(of: NSView.self))
             } else {
                 content = try #require((root as? NSVisualEffectView)?.subviews.first)
             }
