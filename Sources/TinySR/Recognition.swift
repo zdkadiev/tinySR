@@ -85,6 +85,7 @@ final class RecognitionModel: @unchecked Sendable {
 
 /// One cache per dictation. No mutable decoder, audio or text crosses segments.
 final class RecognitionResources: @unchecked Sendable {
+    let backgroundSlot = DispatchSemaphore(value: 1)
     private let lock = NSLock()
     private var models: [UInt32: RecognitionModel] = [:]
     private var detector: OpaquePointer?
@@ -151,34 +152,7 @@ struct Recognizer: Sendable {
         let selected = try language == .automatic ? detect(in: samples).language : language
         try Task.checkCancellation()
         let model = try loaded ?? loadModel()
-        defer { withExtendedLifetime(model) {} }
-        var error = [CChar](repeating: 0, count: 512)
-        guard let file = tinyasr_file_new(model.handle, selected.rawValue, 0, &error, 512) else {
-            throw SpeechError.model(Self.message(error))
-        }
-        defer { tinyasr_file_free(file) }
-
-        var words = WordStream()
-        func drain() throws {
-            while let json = tinyasr_file_next(file) {
-                try Task.checkCancellation()
-                // The native string expires on the next call.
-                try words.append(Data(bytes: json, count: strlen(json)))
-            }
-        }
-        try samples.withUnsafeBufferPointer { pcm in
-            let chunk = Self.sampleRate
-            for offset in stride(from: 0, to: pcm.count, by: chunk) {
-                try Task.checkCancellation()
-                tinyasr_file_push(file, pcm.baseAddress?.advanced(by: offset), min(chunk, pcm.count - offset))
-                try drain()
-            }
-        }
-        tinyasr_file_finish(file)
-        try drain()
-        let text = words.singleLine
-        guard !text.isEmpty else { throw SpeechError.noSpeech }
-        return Transcript(text: text, language: selected)
+        return try FileDecoder(model: model, language: selected).finish(samples)
     }
 
     private func loadDetector() throws -> OpaquePointer {
@@ -214,5 +188,75 @@ struct Recognizer: Sendable {
 
     static func message(_ chars: [CChar]) -> String {
         chars.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+    }
+}
+
+/// Only one task owns the file session at a time. Background work takes
+/// the recording's single slot without waiting. The owner joins before finish.
+final class FileDecoder: @unchecked Sendable {
+    private let model: RecognitionModel
+    let language: Language
+    private let file: OpaquePointer
+    private var words = WordStream()
+    private var offset = 0
+    private var failed = false
+    private var work: Task<Void, Never>?
+
+    init(model: RecognitionModel, language: Language) throws {
+        self.model = model
+        self.language = language
+        var error = [CChar](repeating: 0, count: 512)
+        guard let file = tinyasr_file_new(model.handle, language.rawValue, 0, &error, 512) else {
+            throw SpeechError.model(Recognizer.message(error))
+        }
+        self.file = file
+    }
+
+    deinit { tinyasr_file_free(file) }
+
+    private func drain() throws {
+        while let json = tinyasr_file_next(file) {
+            try Task.checkCancellation()
+            try words.append(Data(bytes: json, count: strlen(json)))
+        }
+    }
+
+    private func push(_ audio: ArraySlice<Float>) throws {
+        try Task.checkCancellation()
+        audio.withUnsafeBufferPointer { tinyasr_file_push(file, $0.baseAddress, $0.count) }
+        try drain()
+    }
+
+    func offer(_ samples: [Float], slot: DispatchSemaphore) {
+        let end = offset + Recognizer.sampleRate
+        guard samples.count >= end, slot.wait(timeout: .now()) == .success else { return }
+        // Copy only one second so subsequent tap appends never copy the full recording.
+        let chunk = Array(samples[offset..<end])
+        offset = end
+        work = Task.detached(priority: .utility) { [self] in
+            defer { slot.signal() }
+            guard !failed else { return }
+            do { try push(chunk[...]) } catch { failed = true }
+        }
+    }
+
+    func complete(_ samples: [Float]) async throws -> Transcript {
+        await work?.value
+        try Task.checkCancellation()
+        guard !failed else { throw SpeechError.model("Background decoding failed") }
+        return try finish(samples)
+    }
+
+    func finish(_ samples: [Float]) throws -> Transcript {
+        while offset < samples.count {
+            let end = min(offset + Recognizer.sampleRate, samples.count)
+            try push(samples[offset..<end])
+            offset = end
+        }
+        tinyasr_file_finish(file)
+        try drain()
+        let text = words.singleLine
+        guard !text.isEmpty else { throw SpeechError.noSpeech }
+        return Transcript(text: text, language: language)
     }
 }

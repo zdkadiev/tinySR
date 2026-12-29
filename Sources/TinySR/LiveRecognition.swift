@@ -11,7 +11,9 @@ struct LiveText: Equatable, Sendable {
 /// sent word by audio time, since a re-decode can split, merge or drop words
 /// before it and a delayed sentence commit can cover less than we already sent.
 private struct LivePhrases {
+    let earlyWord: Bool
     typealias Word = WordStream.Word
+    init(earlyWord: Bool) { self.earlyWord = earlyWord }
     private var previous: [Word] = []
     private var lastSent: Word?
     private var previousScores: [Float] = []
@@ -50,9 +52,7 @@ private struct LivePhrases {
                     && (0.95...1).contains(scores[current.startIndex + count])
                     && (0.95...1).contains(previousScores[prior.startIndex + count])
                 stable = stable && (aligned || confident)
-                // Start with a phrase. Once the editor has that prefix, a
-                // stable word can follow without waiting for a second one.
-                if count == 0 { canContinue = lastSent != nil && stable }
+                if count == 0 { canContinue = (earlyWord || lastSent != nil) && stable }
             } else {
                 stable = false
             }
@@ -118,8 +118,8 @@ struct LiveWords {
     private var confirmed = WordStream()
     private var current = LiveText(committed: "", visible: "")
 
-    init(appendOnly: Bool = false) {
-        if appendOnly { phrases = LivePhrases() }
+    init(appendOnly: Bool = false, earlyWord: Bool = false) {
+        if appendOnly { phrases = LivePhrases(earlyWord: earlyWord) }
     }
 
     mutating func consume(_ data: Data) throws -> LiveText? {
@@ -173,7 +173,7 @@ private final class LiveDecoder {
         self.model = model
         self.language = language
         var error = [CChar](repeating: 0, count: 512)
-        words = LiveWords(appendOnly: appendOnly)
+        words = LiveWords(appendOnly: appendOnly, earlyWord: true)
         // Irreversible phrases need consecutive full-context beam results.
         // Revisable fields get cheaper previews and a full pass at release.
         let lowCPU: Int32 = appendOnly ? 0 : 1
@@ -224,10 +224,11 @@ extension Recognizer {
         let model = try loadModel(appendOnly: !reviseOnRelease)
         var samples = [Float]()
         var decoder: LiveDecoder?
+        var background: FileDecoder?
         var replayStart = 0
         var received = 0
         let detectionInterval = Self.sampleRate * 2 / 5
-        var nextDetection = 2 * detectionInterval
+        var nextDetection = reviseOnRelease ? detectionInterval : 2 * detectionInterval
         var firstVoiceAt: Int?
         for await chunk in input {
             try Task.checkCancellation()
@@ -241,7 +242,8 @@ extension Recognizer {
                 if selected == .automatic {
                     guard samples.count >= nextDetection else { continue }
                     // Bound the detector's work even when the user waits in silence.
-                    nextDetection = samples.count + detectionInterval
+                    let early = samples.count < 2 * detectionInterval
+                    nextDetection = early ? 2 * detectionInterval : samples.count + detectionInterval
                     let guess: (language: Language, confidence: Float)
                     do {
                         guess = try detect(in: Array(samples.suffix(3 * Self.sampleRate)))
@@ -250,6 +252,7 @@ extension Recognizer {
                         if firstVoiceAt == nil { replayStart = max(0, samples.count - Self.sampleRate) }
                         continue
                     }
+                    if early && guess.confidence < 0.8 { continue }
                     let onset = firstVoiceAt ?? samples.count
                     firstVoiceAt = onset
                     guard guess.confidence >= 0.6 || samples.count - onset >= 2 * detectionInterval else {
@@ -257,6 +260,7 @@ extension Recognizer {
                     }
                     selected = guess.language
                 }
+                if reviseOnRelease { background = try? FileDecoder(model: model, language: selected) }
                 decoder = try LiveDecoder(model: model, language: selected, appendOnly: !reviseOnRelease)
             }
             guard let decoder else { continue }
@@ -268,6 +272,7 @@ extension Recognizer {
                 try Task.checkCancellation()
                 await onUpdate(update)
             }
+            background?.offer(samples, slot: resources.backgroundSlot)
         }
         try Task.checkCancellation()
         guard received >= Self.sampleRate / 5 else { throw SpeechError.noSpeech }
@@ -278,6 +283,12 @@ extension Recognizer {
         // A short clip can end before language detection. Recheck the full recording
         // in revisable editors using the same weights, including in Auto mode.
         decoder = nil
-        return try transcribe(samples, language: language, reusing: model)
+        let selected = try language == .automatic ? detect(in: samples).language : language
+        if let background, selected == background.language,
+           let result = try? await background.complete(samples) {
+            return result
+        }
+        try Task.checkCancellation()
+        return try transcribe(samples, language: selected, reusing: model)
     }
 }

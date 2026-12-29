@@ -182,3 +182,10 @@ private func scoredPreview(_ text: String, scores: [Double], shift: Double = 0) 
     #expect(try stream.consume(next) == nil)
     #expect(stream.final == "I will")
 }
+
+@Test func firstTerminalWordRequiresTwoStablePasses() throws {
+    var stream = LiveWords(appendOnly: true, earlyWord: true)
+    #expect(try stream.consume(recognitionEvent(["We", "can"])) == nil)
+    #expect(try stream.consume(recognitionEvent(["We", "can", "go"]))?.committed == "We")
+    #expect(try stream.consume(recognitionEvent(["We", "can", "leave"]))?.committed == "We can")
+}
