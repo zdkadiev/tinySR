@@ -112,6 +112,70 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
         #expect(animations(try #require(view.layer)).isEmpty)
     }
 
+    @Test func noticeUsesNativeMaterialAndWrapsWithoutStealingFocus() throws {
+        _ = NSApplication.shared
+        let indicator = Indicator()
+        defer { indicator.hide() }
+        let previousKey = NSApp.keyWindow
+        let panel = indicator.panel
+
+        func check(_ message: String) throws -> CGFloat {
+            indicator.show(message, symbol: "mic.slash.fill", color: .systemOrange)
+            let root = try #require(panel.contentView)
+            root.layoutSubtreeIfNeeded()
+            let content: NSView
+            #if compiler(>=6.2)
+            if #available(macOS 26, *) {
+                let glass = try #require(root as? NSGlassEffectView)
+                #expect(glass.style == .regular)
+                content = try #require(glass.contentView)
+            } else {
+                content = try #require((root as? NSVisualEffectView)?.subviews.first)
+            }
+            #else
+            content = try #require((root as? NSVisualEffectView)?.subviews.first)
+            #endif
+            let label = try #require(content.subviews.compactMap { $0 as? NSTextField }.first)
+            #expect(label.stringValue == message)
+            #expect(label.textColor == .labelColor)
+            #expect(label.font?.pointSize == 14)
+            #expect(label.lineBreakMode == .byWordWrapping)
+            #expect(content.bounds.contains(label.frame))
+            #expect(label.frame.height >= label.intrinsicContentSize.height)
+            #expect(panel.frame.width <= 430)
+            #expect(panel.isVisible && panel.ignoresMouseEvents && panel.hasShadow)
+            #expect(!panel.isKeyWindow && NSApp.keyWindow === previousKey)
+            return panel.frame.height
+        }
+
+        let short = try check("No speech detected")
+        #expect(short == 44)
+        let long = try check("The microphone could not be opened. Check your input device in System Settings and try recording again.")
+        #expect(long > short)
+        indicator.recording()
+        #expect(!panel.hasShadow)
+        #expect(panel.frame.size == NSSize(width: 218, height: 114))
+    }
+
+    @Test func insertionWarningClearsBeforeProcessing() throws {
+        _ = NSApplication.shared
+        let indicator = Indicator()
+        defer { indicator.hide() }
+        indicator.recording()
+        let panel = indicator.panel
+        let surface = try #require(panel.contentView)
+        let size = panel.frame.size
+        indicator.update(speaking, insertionStopped: true)
+        indicator.update(speaking, insertionStopped: true)
+        #expect(surface.subviews.count == 1)
+        let warning = try #require(surface.subviews.first)
+        #expect(surface.bounds.contains(warning.frame))
+        #expect(panel.frame.height > size.height)
+        indicator.processing()
+        #expect(surface.subviews.isEmpty)
+        #expect(panel.frame.size == size)
+    }
+
     @Test func expiredNoticeCannotHideANewerRecording() async throws {
         _ = NSApplication.shared
         let indicator = Indicator()

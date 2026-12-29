@@ -266,7 +266,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func displayError(_ error: Error) {
         restoreIcon()
-        indicator.show(error.localizedDescription, symbol: "exclamationmark.circle",
+        let symbol = (error as? SpeechError) == .noSpeech ? "mic.slash.fill" : "exclamationmark.circle"
+        indicator.show(error.localizedDescription, symbol: symbol,
                        color: .systemOrange, duration: .seconds(3))
     }
 

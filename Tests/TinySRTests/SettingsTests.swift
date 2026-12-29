@@ -137,6 +137,10 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     let views = descendants(panel.view)
     let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }
     let rows = ["Language", "Dictation sounds", "Microphone", "Accessibility", "Shortcut", "Mode", "Output"]
+    for label in views.compactMap({ $0 as? NSTextField }) where rows.contains(label.stringValue) {
+        #expect(label.textColor == .labelColor)
+        #expect(label.frame.width >= label.intrinsicContentSize.width)
+    }
     #expect(labels.filter(rows.contains) == rows)
     let buttonTitles = views.compactMap { ($0 as? NSButton)?.title }
     #expect(buttonTitles.contains("Quit"))

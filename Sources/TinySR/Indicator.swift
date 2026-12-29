@@ -39,11 +39,8 @@ final class Indicator {
     private let surface = DropletView()
     private var renderer: DropletRenderer { surface.renderer }
     var phase: DropletRenderer.Phase { renderer.phase }
-    private let notice = NSView()
-    private let label = NSTextField(labelWithString: "")
-    private let glyph = NSImageView()
     private var pending: Task<Void, Never>?
-    private var interruption: NSTextField?
+    private var interruption: NSView?
     private var completionSound: NSSound?
     var environmentOverride: DropletEnvironment? { didSet { refresh() } }
 
@@ -64,17 +61,6 @@ final class Indicator {
         panel.ignoresMouseEvents = true
         surface.onEnvironmentChange = { [weak self] in self?.refresh() }
 
-        notice.wantsLayer = true
-        notice.layer?.backgroundColor = NSColor(srgbRed: 0.075, green: 0.085, blue: 0.115, alpha: 0.97).cgColor
-        notice.layer?.cornerRadius = 21
-        notice.layer?.borderWidth = 0.5
-        notice.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
-        label.textColor = .white
-        label.font = .systemFont(ofSize: 13, weight: .medium)
-        label.lineBreakMode = .byTruncatingTail
-        notice.addSubview(label)
-        notice.addSubview(glyph)
-        glyph.frame = NSRect(x: 15, y: 11, width: 19, height: 20)
         NotificationCenter.default.addObserver(self, selector: #selector(refresh),
             name: .NSProcessInfoPowerStateDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refresh),
@@ -112,16 +98,13 @@ final class Indicator {
     func update(_ levels: SpeechLevels, insertionStopped: Bool = false) {
         renderer.update(levels)
         guard insertionStopped, phase.recording, interruption == nil else { return }
-        let warning = NSTextField(labelWithString: "Insertion stopped")
-        warning.textColor = .systemOrange
-        warning.backgroundColor = .black
-        warning.drawsBackground = true
-        warning.alignment = .center
-        let width = ceil(warning.intrinsicContentSize.width) + 18
-        warning.frame = NSRect(x: (surface.bounds.width - width) / 2, y: surface.bounds.height + 2,
-                               width: width, height: 19)
+        let warning = NoticeView.make("Insertion stopped", symbol: "text.cursor", color: .systemOrange,
+                                      maxWidth: DropletView.size.width)
+        let gap: CGFloat = 4
+        warning.setFrameOrigin(NSPoint(x: (DropletView.size.width - warning.frame.width) / 2,
+                                       y: DropletView.size.height + gap))
         var frame = panel.frame
-        frame.size.height += 24
+        frame.size.height += warning.frame.height + gap
         panel.setFrame(frame, display: true)
         surface.addSubview(warning)
         interruption = warning
@@ -165,12 +148,8 @@ final class Indicator {
     func show(_ text: String, symbol: String, color: NSColor = .systemMint, duration: Duration = .seconds(2)) {
         hide()
         panel.setAccessibilityLabel(text)
-        label.stringValue = text
-        glyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        glyph.contentTintColor = color
-        let width = min(max(128, ceil(label.intrinsicContentSize.width) + 60), 430)
-        label.frame = NSRect(x: 42, y: 12, width: width - 58, height: 18)
-        position(notice, size: NSSize(width: width, height: 42))
+        let notice = NoticeView.make(text, symbol: symbol, color: color)
+        position(notice, size: notice.frame.size)
         panel.orderFrontRegardless()
         dismiss(after: duration)
     }
@@ -212,7 +191,8 @@ final class Indicator {
     private func position(_ view: NSView, size: NSSize) {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         guard let frame = screen?.visibleFrame else { return }
-        let origin = NSPoint(x: (frame.midX - size.width / 2).rounded(), y: frame.minY + 57 - size.height / 2)
+        let origin = NSPoint(x: (frame.midX - size.width / 2).rounded(), y: frame.minY + max(12, 57 - size.height / 2))
+        panel.hasShadow = view !== surface
         panel.setFrame(NSRect(origin: origin, size: size), display: false)
         if panel.contentView !== view { panel.contentView = view }
     }

@@ -79,10 +79,11 @@ final class SettingsPanel: NSViewController {
     override func loadView() {
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
+        stack.spacing = 12
         stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 12, right: 16)
         // Measure the stack independently of the popover's previous content height.
-        view = NSView()
+        // NSPopover supplies the glass behind the entire menu on macOS 26.
+        view = ReadableContentView(radius: 14)
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -90,7 +91,7 @@ final class SettingsPanel: NSViewController {
             stack.topAnchor.constraint(equalTo: view.topAnchor)
         ])
 
-        let rowWidth: CGFloat = 304
+        let rowWidth: CGFloat = 320
         let controlWidth: CGFloat = 180
         @discardableResult
         func row(_ views: [NSView]) -> NSStackView {
@@ -113,6 +114,12 @@ final class SettingsPanel: NSViewController {
             line.widthAnchor.constraint(equalToConstant: rowWidth).isActive = true
             stack.addArrangedSubview(line)
         }
+        func title(_ text: String) -> NSTextField {
+            let label = NSTextField(labelWithString: text)
+            label.textColor = .labelColor
+            label.font = .systemFont(ofSize: 13, weight: .medium)
+            return label
+        }
         func icon(_ name: String) -> NSImageView {
             let image = NSImageView(image: NSImage(systemSymbolName: name, accessibilityDescription: nil)!)
             image.symbolConfiguration = .init(pointSize: 13, weight: .medium)
@@ -123,6 +130,7 @@ final class SettingsPanel: NSViewController {
         func button(_ item: NSButton, title: String, action: Selector) {
             item.bezelStyle = .rounded
             item.setButtonType(.momentaryPushIn)
+            item.font = .systemFont(ofSize: NSFont.systemFontSize(for: item.controlSize), weight: .medium)
             item.title = title
             item.target = self
             item.action = action
@@ -136,34 +144,33 @@ final class SettingsPanel: NSViewController {
         languages.target = self
         languages.action = #selector(changeLanguage)
         languages.setAccessibilityLabel("Speech language")
-        row([icon("globe"), NSTextField(labelWithString: "Language"), spacer(), languages])
+        row([icon("globe"), title("Language"), spacer(), languages])
 
         sound.setAccessibilityLabel("Dictation sounds")
         sound.toolTip = "Play a tone when the microphone is ready and when recording stops"
         sound.target = self
         sound.action = #selector(changeDictationSounds)
-        row([icon("speaker.wave.1"), NSTextField(labelWithString: "Dictation sounds"), spacer(), sound])
+        row([icon("speaker.wave.1"), title("Dictation sounds"), spacer(), sound])
 
         divide()
         button(microphone.button, title: "Allow", action: #selector(allowMicrophone))
         button(insertion.button, title: "Enable…", action: #selector(allowInsertion))
         microphone.button.toolTip = "Allow TinySR to record speech"
         insertion.button.toolTip = "Allow TinySR to type into the focused editor"
-        row([icon("mic"), NSTextField(labelWithString: "Microphone"), spacer(), microphone])
-        row([icon("accessibility"), NSTextField(labelWithString: "Accessibility"), spacer(), insertion])
+        row([icon("mic"), title("Microphone"), spacer(), microphone])
+        row([icon("accessibility"), title("Accessibility"), spacer(), insertion])
         divide()
 
         button(shortcut, title: settings.shortcut.display, action: #selector(startRecordingShortcut))
-        shortcut.font = .systemFont(ofSize: 13, weight: .medium)
         shortcut.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)
         shortcut.imagePosition = .imageRight
         shortcut.widthAnchor.constraint(greaterThanOrEqualToConstant: controlWidth).isActive = true
         shortcut.setAccessibilityLabel("Change dictation shortcut")
         shortcut.pressureConfiguration = NSPressureConfiguration(pressureBehavior: .primaryDeepClick)
-        let keyRow = row([icon("keyboard"), NSTextField(labelWithString: "Shortcut"), spacer(), shortcut])
+        let keyRow = row([icon("keyboard"), title("Shortcut"), spacer(), shortcut])
         stack.setCustomSpacing(6, after: keyRow)
-        errorLabel.font = .systemFont(ofSize: 11)
-        errorLabel.textColor = .systemRed
+        errorLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        errorLabel.textColor = .labelColor
         errorLabel.lineBreakMode = .byWordWrapping
         errorLabel.maximumNumberOfLines = 3
         errorLabel.widthAnchor.constraint(equalToConstant: rowWidth).isActive = true
@@ -175,7 +182,7 @@ final class SettingsPanel: NSViewController {
         mode.setAccessibilityLabel("Recording mode")
         mode.setToolTip("Hold the shortcut to record and release to finish", forSegment: 0)
         mode.setToolTip("Press once to start and again to finish", forSegment: 1)
-        row([icon("record.circle"), NSTextField(labelWithString: "Mode"), spacer(), mode])
+        row([icon("record.circle"), title("Mode"), spacer(), mode])
 
         output.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
         output.segmentDistribution = .fillEqually
@@ -184,12 +191,12 @@ final class SettingsPanel: NSViewController {
         output.setAccessibilityLabel("Text output")
         output.setToolTip("Type as you speak", forSegment: 0)
         output.setToolTip("Insert the whole transcript when recording stops", forSegment: 1)
-        row([icon("text.cursor"), NSTextField(labelWithString: "Output"), spacer(), output])
+        row([icon("text.cursor"), title("Output"), spacer(), output])
 
         divide()
         let quit = NSButton()
-        button(quit, title: "Quit", action: #selector(quitApp))
         quit.controlSize = .small
+        button(quit, title: "Quit", action: #selector(quitApp))
         row([spacer(), quit])
         refresh()
     }
@@ -385,7 +392,8 @@ private final class PermissionControl: NSStackView {
         super.init(frame: frameRect)
         alignment = .centerY
         spacing = 5
-        status.textColor = .secondaryLabelColor
+        status.textColor = .labelColor
+        status.font = .systemFont(ofSize: 13, weight: .medium)
         button.widthAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
         addArrangedSubview(button)
         addArrangedSubview(symbol)
