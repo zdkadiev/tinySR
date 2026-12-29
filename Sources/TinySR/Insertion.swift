@@ -16,6 +16,7 @@ final class InsertionTarget: CaretDestination {
     }
 
     nonisolated private let pid: pid_t
+    nonisolated let bundleID: String?
     private let isRex: Bool
     private let window: AXUIElement?
     private let field: AXUIElement?
@@ -25,7 +26,8 @@ final class InsertionTarget: CaretDestination {
 
     init(pid: pid_t) {
         self.pid = pid
-        isRex = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.superlogical.rex"
+        bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        isRex = bundleID == "com.superlogical.rex"
         trusted = AXIsProcessTrusted()
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.15)

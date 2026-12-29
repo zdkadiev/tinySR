@@ -260,7 +260,7 @@ extension Recognizer {
                     }
                     selected = guess.language
                 }
-                if reviseOnRelease { background = try? FileDecoder(model: model, language: selected) }
+                if reviseOnRelease { background = try? FileDecoder(model: model, language: selected, profile: profile) }
                 decoder = try LiveDecoder(model: model, language: selected, appendOnly: !reviseOnRelease)
             }
             guard let decoder else { continue }

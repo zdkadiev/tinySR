@@ -115,6 +115,7 @@ struct Recognizer: Sendable {
     static let sampleRate = 16_000
     let models: URL
     let resources = RecognitionResources()
+    var profile = AppProfile()
     // Four workers were fastest for file recognition on an M4 Pro.
     private let threads = UInt32(min(4, ProcessInfo.processInfo.activeProcessorCount))
     private var vad: URL { models.appendingPathComponent("silero_vad.onnx") }
@@ -152,7 +153,7 @@ struct Recognizer: Sendable {
         let selected = try language == .automatic ? detect(in: samples).language : language
         try Task.checkCancellation()
         let model = try loaded ?? loadModel()
-        return try FileDecoder(model: model, language: selected).finish(samples)
+        return try FileDecoder(model: model, language: selected, profile: profile).finish(samples)
     }
 
     private func loadDetector() throws -> OpaquePointer {
@@ -202,7 +203,7 @@ final class FileDecoder: @unchecked Sendable {
     private var failed = false
     private var work: Task<Void, Never>?
 
-    init(model: RecognitionModel, language: Language) throws {
+    init(model: RecognitionModel, language: Language, profile: AppProfile) throws {
         self.model = model
         self.language = language
         var error = [CChar](repeating: 0, count: 512)
@@ -210,6 +211,10 @@ final class FileDecoder: @unchecked Sendable {
             throw SpeechError.model(Recognizer.message(error))
         }
         self.file = file
+        let context = profile.context
+        if !context.isEmpty {
+            tinyasr_file_set_context(file, context, nil, nil, profile.weight(language))
+        }
     }
 
     deinit { tinyasr_file_free(file) }

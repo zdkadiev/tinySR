@@ -9,6 +9,15 @@ enum OutputTiming: String {
 @MainActor
 final class Preferences {
     private let store: UserDefaults
+    private(set) var profiles: Profiles
+    private let profilesURL: URL
+
+    func save(_ updated: Profiles) throws {
+        // Never overwrite unreadable settings with factory defaults.
+        _ = try Profiles.read(from: profilesURL)
+        try updated.save(to: profilesURL)
+        profiles = updated
+    }
     var shortcut: Shortcut {
         didSet { store.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut") }
     }
@@ -27,7 +36,9 @@ final class Preferences {
         store.set(true, forKey: "didMigrateSettings")
     }
 
-    init(store: UserDefaults = .standard) {
+    init(store: UserDefaults = .standard, profilesURL: URL = Profiles.location) {
+        self.profilesURL = profilesURL
+        profiles = (try? Profiles.read(from: profilesURL)) ?? Profiles()
         self.store = store
         shortcut = store.data(forKey: "shortcut").flatMap(Shortcut.restore)
             ?? .initial
@@ -65,6 +76,7 @@ final class SettingsPanel: NSViewController {
     private var inputMonitor: Any?
     private var pendingClick: PendingClick?
     private var panelError: String?
+    var onAdvanced: (() -> Void)?
     var onRecordShortcut: (() -> Void)?
     var onRegister: ((Shortcut) throws -> Void)?
 
@@ -192,7 +204,9 @@ final class SettingsPanel: NSViewController {
         divide()
         let quit = NSButton()
         button(quit, title: "Quit", action: #selector(quitApp))
-        row([spacer(), quit])
+        let advanced = NSButton()
+        button(advanced, title: "Advanced…", action: #selector(openAdvanced))
+        row([advanced, spacer(), quit])
         refresh()
     }
 
@@ -374,6 +388,8 @@ final class SettingsPanel: NSViewController {
             NSWorkspace.shared.open(url)
         }
     }
+
+    @objc private func openAdvanced() { onAdvanced?() }
 
     @objc private func quitApp() { NSApp.terminate(nil) }
 }

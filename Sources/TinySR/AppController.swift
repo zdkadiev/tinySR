@@ -8,6 +8,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let shortcut: GlobalShortcut
     private let microphoneAccess: () -> AVAuthorizationStatus
     private let playCue: (RecordingCue) -> Void
+    private let advanced = AdvancedSettings()
     private let popover = NSPopover()
     private lazy var panel = SettingsPanel(settings: settings)
     private let indicator: Indicator
@@ -40,6 +41,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
         popover.contentViewController = panel
+        panel.onAdvanced = { [weak self] in
+            guard let self else { return }
+            popover.performClose(nil)
+            advanced.show(settings)
+        }
         panel.onRecordShortcut = { [weak self] in
             self?.awaitingAccessibility = false
             self?.shortcut.beginCapture { [weak self] in self?.panel.recordForceClick() }

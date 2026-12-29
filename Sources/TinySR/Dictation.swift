@@ -6,6 +6,7 @@ final class Dictation {
     let id = UUID()
     private let capture: AudioCapture
     private let recognizer: Recognizer
+    private let profiles: Profiles
     private let language: Language
     private let outputTiming: OutputTiming
     private var buffer: SampleBuffer?
@@ -19,6 +20,7 @@ final class Dictation {
          recognizer: Recognizer = Recognizer(models: Bundle.main.resourceURL!.appendingPathComponent("Models"))) {
         self.capture = capture
         self.recognizer = recognizer
+        profiles = settings.profiles
         language = settings.language
         outputTiming = settings.output
     }
@@ -52,7 +54,7 @@ final class Dictation {
         }
         try Task.checkCancellation()
         if outputTiming == .onRelease { buffer?.pauseBuffering(segment.blocked) }
-        segment.decode(using: recognizer, language: language)
+        segment.decode(using: recognizer, language: language, profiles: profiles)
     }
 
     var insertionStopped: Bool { current?.blocked == true }
@@ -84,7 +86,7 @@ final class Dictation {
         }
         if !old.skipped { previous.append(old) }
         current = next
-        next.decode(using: recognizer, language: language)
+        next.decode(using: recognizer, language: language, profiles: profiles)
     }
 
     private func stopMonitoring() {
@@ -216,11 +218,14 @@ private final class Segment {
         return writer
     }
 
-    func decode(using recognizer: Recognizer, language: Language) {
+    func decode(using base: Recognizer, language: Language, profiles: Profiles) {
         guard !skipped else { return }
         let live = stream != nil
+        let initial = profiles.resolved(for: destination?.bundleID)
         job = Task.detached(priority: .userInitiated) { [self, input] in
             try Task.checkCancellation()
+            var recognizer = base
+            recognizer.profile = initial
             if live, let writer = await prepareWriter() {
                 try Task.checkCancellation()
                 if await !writer.canStream {
@@ -237,7 +242,13 @@ private final class Segment {
                     await writer.enqueue(text)
                 }
             }
-            return try await recognizer.transcribeOnStop(input, language: language)
+            let model = try base.loadModel()
+            for await samples in input {
+                try Task.checkCancellation()
+                recognizer.profile = profiles.resolved(for: await destination?.bundleID)
+                return try recognizer.transcribe(samples, language: language, reusing: model)
+            }
+            throw CancellationError()
         }
     }
 

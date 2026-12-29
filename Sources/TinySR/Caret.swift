@@ -24,6 +24,7 @@ struct CaretEdit: Equatable {
 
 /// Read only what TinySR has already written. No full-document reads.
 protocol CaretDestination: AnyObject, Sendable {
+    var bundleID: String? { get }
     var focused: Bool { get async }
     var selection: NSRange? { get async }
     var canSelect: Bool { get async }
@@ -36,6 +37,7 @@ protocol CaretDestination: AnyObject, Sendable {
 }
 
 extension CaretDestination {
+    var bundleID: String? { nil }
     var usesScreenCoordinates: Bool { false }
     @MainActor func endPasting(transcript: String?) {}
 
