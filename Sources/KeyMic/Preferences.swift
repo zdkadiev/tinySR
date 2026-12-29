@@ -29,13 +29,13 @@ final class SettingsPanel: NSViewController {
     private let shortcut = NSButton()
     private let forceClick = NSButton()
     private let help = NSTextField(labelWithString: "")
-    private let mode = NSSwitch()
-    private let holdLabel = NSTextField(labelWithString: "Hold to talk")
-    private let toggleLabel = NSTextField(labelWithString: "Toggle")
-    private let languages = NSSegmentedControl(labels: ["Auto", "🇬🇧", "🇷🇺", "🇺🇦"],
+    private let sound = NSSwitch()
+    private let mode = NSSegmentedControl(labels: ["Hold to talk", "Toggle"],
+                                        trackingMode: .selectOne, target: nil, action: nil)
+    private let languages = NSSegmentedControl(labels: ["Auto", "🇺🇸", "🇷🇺", "🇺🇦"],
                                                trackingMode: .selectOne, target: nil, action: nil)
-    private let microphone = NSButton()
-    private let insertion = NSButton()
+    private let microphone = PermissionControl()
+    private let insertion = PermissionControl()
     private var recorder = ShortcutRecorder()
     private var timeout: Task<Void, Never>?
     private var keyMonitor: Any?
@@ -54,8 +54,8 @@ final class SettingsPanel: NSViewController {
     override func loadView() {
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
-        stack.edgeInsets = NSEdgeInsets(top: 18, left: 18, bottom: 14, right: 18)
+        stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 12, right: 16)
         // Measure the stack independently of the popover's previous content height.
         view = NSView()
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -65,11 +65,15 @@ final class SettingsPanel: NSViewController {
             stack.topAnchor.constraint(equalTo: view.topAnchor)
         ])
 
-        func row(_ views: [NSView], spacing: CGFloat = 9) -> NSStackView {
+        let rowWidth: CGFloat = 304
+        let controlWidth: CGFloat = 180
+        @discardableResult
+        func row(_ views: [NSView]) -> NSStackView {
             let group = NSStackView(views: views)
             group.alignment = .centerY
-            group.spacing = spacing
-            group.widthAnchor.constraint(equalToConstant: 300).isActive = true
+            group.spacing = 9
+            group.widthAnchor.constraint(equalToConstant: rowWidth).isActive = true
+            group.heightAnchor.constraint(greaterThanOrEqualToConstant: 26).isActive = true
             stack.addArrangedSubview(group)
             return group
         }
@@ -81,11 +85,12 @@ final class SettingsPanel: NSViewController {
         func divide() {
             let line = NSBox()
             line.boxType = .separator
-            line.widthAnchor.constraint(equalToConstant: 300).isActive = true
+            line.widthAnchor.constraint(equalToConstant: rowWidth).isActive = true
             stack.addArrangedSubview(line)
         }
         func icon(_ name: String) -> NSImageView {
             let image = NSImageView(image: NSImage(systemSymbolName: name, accessibilityDescription: nil)!)
+            image.symbolConfiguration = .init(pointSize: 13, weight: .medium)
             image.contentTintColor = .secondaryLabelColor
             image.widthAnchor.constraint(equalToConstant: 19).isActive = true
             return image
@@ -98,11 +103,36 @@ final class SettingsPanel: NSViewController {
             item.action = action
         }
 
+        languages.segmentDistribution = .fillEqually
+        languages.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+        for (index, language) in Language.allCases.enumerated() {
+            languages.setToolTip(language.title, forSegment: index)
+        }
+        languages.target = self
+        languages.action = #selector(changeLanguage)
+        languages.setAccessibilityLabel("Speech language")
+        row([icon("globe"), NSTextField(labelWithString: "Language"), spacer(), languages])
+
+        sound.setAccessibilityLabel("Completion sound")
+        sound.toolTip = "Play a sound when dictation finishes successfully"
+        sound.target = self
+        sound.action = #selector(changeCompletionSound)
+        row([icon("speaker.wave.1"), NSTextField(labelWithString: "Completion sound"), spacer(), sound])
+
+        divide()
+        button(microphone.button, title: "Allow", action: #selector(allowMicrophone))
+        button(insertion.button, title: "Enable…", action: #selector(allowInsertion))
+        microphone.button.toolTip = "Allow KeyMic to record speech"
+        insertion.button.toolTip = "Allow KeyMic to type into the focused editor"
+        row([icon("mic"), NSTextField(labelWithString: "Microphone"), spacer(), microphone])
+        row([icon("accessibility"), NSTextField(labelWithString: "Accessibility"), spacer(), insertion])
+        divide()
+
         button(shortcut, title: settings.shortcut.display, action: #selector(startRecordingShortcut))
         shortcut.font = .systemFont(ofSize: 13, weight: .medium)
         shortcut.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)
         shortcut.imagePosition = .imageRight
-        shortcut.widthAnchor.constraint(greaterThanOrEqualToConstant: 106).isActive = true
+        shortcut.widthAnchor.constraint(greaterThanOrEqualToConstant: controlWidth).isActive = true
         shortcut.setAccessibilityLabel("Change dictation shortcut")
         shortcut.toolTip = "Click to record a new shortcut"
         let keyRow = row([icon("keyboard"), NSTextField(labelWithString: "Shortcut"), spacer(), shortcut])
@@ -110,60 +140,46 @@ final class SettingsPanel: NSViewController {
         help.font = .systemFont(ofSize: 11)
         help.lineBreakMode = .byWordWrapping
         help.maximumNumberOfLines = 3
-        help.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        help.widthAnchor.constraint(equalToConstant: rowWidth).isActive = true
         stack.addArrangedSubview(help)
         button(forceClick, title: "Use Force Click", action: #selector(chooseForceClick))
         forceClick.image = NSImage(systemSymbolName: "hand.tap", accessibilityDescription: nil)
         forceClick.imagePosition = .imageLeading
         forceClick.toolTip = "Press firmly on a Force Touch trackpad"
         stack.addArrangedSubview(forceClick)
+        mode.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+        mode.segmentDistribution = .fillEqually
         mode.target = self
         mode.action = #selector(choosePressMode)
-        mode.setAccessibilityLabel("Toggle recording instead of holding the shortcut")
-        _ = row([icon("record.circle"), NSTextField(labelWithString: "Mode"), spacer(),
-                 holdLabel, mode, toggleLabel])
+        mode.setAccessibilityLabel("Recording mode")
+        mode.setToolTip("Hold the shortcut to record and release to finish", forSegment: 0)
+        mode.setToolTip("Press once to start and again to finish", forSegment: 1)
+        row([icon("record.circle"), NSTextField(labelWithString: "Mode"), spacer(), mode])
 
-        languages.segmentDistribution = .fillEqually
-        languages.widthAnchor.constraint(equalToConstant: 176).isActive = true
-        for (index, language) in Language.allCases.enumerated() {
-            languages.setToolTip(language.title, forSegment: index)
-        }
-        languages.target = self
-        languages.action = #selector(changeLanguage)
-        languages.setAccessibilityLabel("Speech language")
-        _ = row([icon("globe"), NSTextField(labelWithString: "Language"), spacer(), languages])
-
-        let sound = NSSwitch()
-        sound.setAccessibilityLabel("Completion sound")
-        sound.state = settings.completionSound ? .on : .off
-        sound.target = self
-        sound.action = #selector(changeCompletionSound)
-        _ = row([icon("speaker.wave.1"), NSTextField(labelWithString: "Completion sound"), spacer(), sound])
-
-        divide()
-        button(microphone, title: "Allow", action: #selector(allowMicrophone))
-        button(insertion, title: "Enable", action: #selector(allowInsertion))
-        _ = row([icon("mic"), NSTextField(labelWithString: "Microphone"), spacer(), microphone])
-        _ = row([icon("text.cursor"), NSTextField(labelWithString: "Accessibility"), spacer(), insertion])
         divide()
         let quit = NSButton()
         button(quit, title: "Quit", action: #selector(quitApp))
         quit.controlSize = .small
-        _ = row([spacer(), quit])
+        row([spacer(), quit])
         refresh()
     }
 
     func refresh() {
         guard isViewLoaded else { return }
-        let audio = AVCaptureDevice.authorizationStatus(for: .audio)
-        let trusted = AXIsProcessTrusted()
-        microphone.isEnabled = audio != .authorized
-        microphone.title = audio == .authorized ? "Allowed" : audio == .notDetermined ? "Allow" : "Settings…"
-        insertion.isEnabled = !trusted
-        insertion.title = trusted ? "Enabled" : "Enable…"
-        mode.state = settings.mode == .toggle ? .on : .off
-        holdLabel.textColor = settings.mode == .hold ? .labelColor : .secondaryLabelColor
-        toggleLabel.textColor = settings.mode == .toggle ? .labelColor : .secondaryLabelColor
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: microphone.showStatus("Allowed")
+        case .restricted: microphone.showStatus("Restricted", restricted: true)
+        case .notDetermined: microphone.showAction("Allow")
+        case .denied: microphone.showAction("Settings…")
+        @unknown default: microphone.showAction("Settings…")
+        }
+        if AXIsProcessTrusted() {
+            insertion.showStatus("Enabled")
+        } else {
+            insertion.showAction("Enable…")
+        }
+        sound.state = settings.completionSound ? .on : .off
+        mode.selectedSegment = settings.mode == .hold ? 0 : 1
         languages.selectedSegment = Language.allCases.firstIndex(of: settings.language) ?? 0
         shortcut.title = keyMonitor == nil ? settings.shortcut.display : "Press keys…"
         shortcut.contentTintColor = keyMonitor == nil ? nil : .controlAccentColor
@@ -180,7 +196,7 @@ final class SettingsPanel: NSViewController {
     }
 
     @objc private func choosePressMode() {
-        settings.mode = mode.state == .on ? .toggle : .hold
+        settings.mode = mode.selectedSegment == 0 ? .hold : .toggle
         refresh()
     }
 
@@ -301,4 +317,41 @@ final class SettingsPanel: NSViewController {
     }
 
     @objc private func quitApp() { NSApp.terminate(nil) }
+}
+
+private final class PermissionControl: NSStackView {
+    let button = NSButton()
+    private let symbol = NSImageView()
+    private let status = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        alignment = .centerY
+        spacing = 5
+        status.textColor = .secondaryLabelColor
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
+        addArrangedSubview(button)
+        addArrangedSubview(symbol)
+        addArrangedSubview(status)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func showAction(_ title: String) {
+        button.title = title
+        button.isHidden = false
+        symbol.isHidden = true
+        status.isHidden = true
+    }
+
+    func showStatus(_ title: String, restricted: Bool = false) {
+        button.isHidden = true
+        symbol.image = NSImage(systemSymbolName: restricted ? "lock.fill" : "checkmark.circle.fill",
+                               accessibilityDescription: nil)
+        symbol.contentTintColor = restricted ? .secondaryLabelColor : .systemGreen
+        status.stringValue = title
+        symbol.isHidden = false
+        status.isHidden = false
+    }
 }

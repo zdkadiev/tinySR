@@ -5,8 +5,8 @@ Offline dictation for macOS. One global shortcut streams speech into the focused
 ## First use
 
 1. Open `~/Applications/KeyMic.app`. KeyMic asks for Accessibility access at startup if it needs it. Approve access in System Settings so it can type into the focused editor. Without access, dictation goes to the clipboard.
-2. Open the waveform menu and click **Allow** beside Microphone. Choose **Auto**, 🇬🇧 English, 🇷🇺 Russian or 🇺🇦 Ukrainian. Auto detects the first speech and can correct the language at the end in editors that allow revisions. Pick a fixed language if short phrases are misidentified.
-3. Focus an editor. The default shortcut is **⌥ Space**. Press once to start, wait for Earth to appear, then speak. Press again to finish. **Toggle** is the default. With the mode switch off, hold to talk and release to finish. A recording stops at five minutes.
+2. Open the waveform menu and click **Allow** beside Microphone. Choose **Auto**, 🇺🇸 English, 🇷🇺 Russian or 🇺🇦 Ukrainian. Auto detects the first speech and can correct the language at the end in editors that allow revisions. Pick a fixed language if short phrases are misidentified.
+3. Focus an editor. The default shortcut is **⌥ Space**. In **Toggle** mode (the default), press once to start, wait for Earth to appear, then speak. Press again to finish. Select **Hold to talk** to record while holding the shortcut and finish on release. A recording stops at five minutes.
 
 ## Shortcuts
 

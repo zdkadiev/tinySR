@@ -80,16 +80,33 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     }
     let views = descendants(panel.view)
     let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }
-    #expect(labels.first == "Shortcut")
+    let rows = ["Language", "Completion sound", "Microphone", "Accessibility", "Shortcut", "Mode"]
+    #expect(labels.filter(rows.contains) == rows)
     let buttonTitles = views.compactMap { ($0 as? NSButton)?.title }
     #expect(buttonTitles.contains("Quit"))
     #expect(!buttonTitles.contains("Copy last text"))
-    let mode = try #require(views.compactMap { $0 as? NSSwitch }.first)
-    let choices = try #require(views.compactMap { $0 as? NSSegmentedControl }.first)
+    let segments = views.compactMap { $0 as? NSSegmentedControl }
+    let mode = try #require(segments.first { $0.accessibilityLabel() == "Recording mode" })
+    #expect(mode.segmentCount == 2)
+    #expect((0..<2).map { mode.label(forSegment: $0) } == ["Hold to talk", "Toggle"])
+    #expect(mode.selectedSegment == 1)
+    let choices = try #require(segments.first { $0.accessibilityLabel() == "Speech language" })
     #expect(choices.segmentCount == 4)
-    #expect((0..<4).map { choices.label(forSegment: $0) } == ["Auto", "🇬🇧", "🇷🇺", "🇺🇦"])
+    #expect((0..<4).map { choices.label(forSegment: $0) } == ["Auto", "🇺🇸", "🇷🇺", "🇺🇦"])
+    #expect(choices.toolTip(forSegment: 1) == "English")
     try preview()
-    mode.state = .on
+    let sound = try #require(views.compactMap { $0 as? NSSwitch }.first {
+        $0.accessibilityLabel() == "Completion sound"
+    })
+    sound.state = .on
+    sound.sendAction(sound.action, to: sound.target)
+    #expect(Preferences(store: store).completionSound)
+    #expect(settings.mode == .toggle)
+    mode.selectedSegment = 0
+    mode.sendAction(mode.action, to: mode.target)
+    #expect(Preferences(store: store).mode == .hold)
+    #expect(settings.completionSound)
+    mode.selectedSegment = 1
     mode.sendAction(mode.action, to: mode.target)
     #expect(Preferences(store: store).mode == .toggle)
     for (index, language) in Language.allCases.enumerated() {
