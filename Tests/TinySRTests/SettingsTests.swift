@@ -97,7 +97,7 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     #if compiler(>=6.2)
     if #available(macOS 26, *) {
         let glass = try #require(window.contentView as? NSGlassEffectView)
-        #expect(glass.style == .clear)
+        #expect(glass.style == .regular)
         #expect(glass.tintColor == nil)
         let content = try #require(glass.contentView)
         #expect(content.isMember(of: NSView.self))

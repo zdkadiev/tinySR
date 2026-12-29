@@ -8,7 +8,8 @@ enum GlassContent {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
             let glass = NSGlassEffectView(frame: content.bounds)
-            glass.style = .clear
+            // Let AppKit adjust contrast for text over arbitrary editor backgrounds.
+            glass.style = .regular
             glass.cornerRadius = radius
             glass.contentView = content
             return glass
