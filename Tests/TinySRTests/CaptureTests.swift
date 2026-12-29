@@ -166,7 +166,7 @@ private final class FixtureMicrophone: RecordingInput {
     }
 }
 
-@MainActor @Test func recordingAndDeliveryCuesPlayInOrderAcrossQuickRecordings() throws {
+@MainActor @Test func quickReleaseWaitsForTheStartToneToFinish() throws {
     var played: [RecordingCue] = []
     var complete: (@MainActor () -> Void)?
     let player = RecordingCuePlayer { cue, finished in
@@ -175,15 +175,31 @@ private final class FixtureMicrophone: RecordingInput {
     }
     player.enqueue(.start)
     player.enqueue(.stop)
-    player.enqueue(.completed)
     player.enqueue(.start)
     #expect(played == [.start])
-    for count in 2...4 {
+    for count in 2...3 {
         let finish = try #require(complete)
         complete = nil
         finish()
         try #require(played.count == count)
     }
-    #expect(played == [.start, .stop, .completed, .start])
+    #expect(played == [.start, .stop, .start])
     complete?()
+}
+
+@Test func stopToneWaitsForBluetoothStereoAndOutputRestart() async {
+    var elapsed = Duration.zero
+    await HeadsetOutput.waitForPlayback(
+        sampleRate: { elapsed < .milliseconds(225) ? 16_000 : 44_100 },
+        sleep: { elapsed += $0 }
+    )
+    #expect(elapsed == .milliseconds(400))
+}
+
+@Test func stopToneSkipsWiredDelayAndBoundsHeadsetWait() async {
+    var elapsed = Duration.zero
+    await HeadsetOutput.waitForPlayback(sampleRate: { nil }, sleep: { elapsed += $0 })
+    #expect(elapsed == .zero)
+    await HeadsetOutput.waitForPlayback(sampleRate: { 16_000 }, sleep: { elapsed += $0 })
+    #expect(elapsed == .milliseconds(775))
 }

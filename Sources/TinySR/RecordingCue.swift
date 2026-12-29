@@ -1,20 +1,26 @@
 import AVFoundation
+import CoreAudio
 import Foundation
 
 @MainActor
 enum RecordingCue {
-    case start, stop, completed
+    case start, stop
 
-    private static let player = RecordingCuePlayer { cue, finished in
+    private static let player = RecordingCuePlayer(play: playTone)
+
+    private static func playTone(_ cue: RecordingCue, finished: @escaping @MainActor () -> Void) {
         switch cue {
-        case .start: begin.play(finished)
-        case .stop: end.play(finished)
-        case .completed: delivered.play(finished)
+        case .start:
+            begin.play(finished)
+        case .stop:
+            Task {
+                await HeadsetOutput.waitForPlayback()
+                end.play(finished)
+            }
         }
     }
-    private static let begin = Tone(dictation: "dt-begin", system: "Bottle")
-    private static let end = Tone(dictation: "dt-confirm", system: "Pop")
-    private static let delivered = Tone(system: "Tink")
+    private static let begin = Tone("dt-begin", fallback: "Bottle")
+    private static let end = Tone("dt-confirm", fallback: "Pop")
 
     func play() {
         Self.player.enqueue(self)
@@ -25,24 +31,28 @@ enum RecordingCue {
 /// at its original level and let the user's output volume control loudness.
 @MainActor
 private final class Tone: NSObject, AVAudioPlayerDelegate {
-    private let audio: AVAudioPlayer?
+    private let paths: [String]
+    private var audio: AVAudioPlayer?
     private var completion: (@MainActor () -> Void)?
 
-    init(dictation: String? = nil, system: String) {
-        var paths = ["/System/Library/Sounds/\(system).aiff"]
-        if let dictation {
-            paths.insert("/System/Library/PrivateFrameworks/AssistantServices.framework/Resources/\(dictation).caf", at: 0)
-        }
-        audio = paths.lazy.compactMap { try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: $0)) }.first
+    init(_ name: String, fallback: String) {
+        paths = [
+            "/System/Library/PrivateFrameworks/AssistantServices.framework/Resources/\(name).caf",
+            "/System/Library/Sounds/\(fallback).aiff"
+        ]
         super.init()
-        audio?.delegate = self
     }
 
     func play(_ finished: @escaping @MainActor () -> Void) {
         completion = finished
-        guard let audio else { finish(); return }
-        audio.currentTime = 0
-        if !audio.play() { finish() }
+        // A player prepared in headset mode can outlive that audio route.
+        for path in paths {
+            guard let player = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path)) else { continue }
+            player.delegate = self
+            audio = player
+            if player.play() { return }
+        }
+        finish()
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
@@ -55,6 +65,8 @@ private final class Tone: NSObject, AVAudioPlayerDelegate {
 
     private func finish() {
         let callback = completion
+        audio?.delegate = nil
+        audio = nil
         completion = nil
         callback?()
     }
@@ -64,7 +76,7 @@ private final class Tone: NSObject, AVAudioPlayerDelegate {
 /// Serialize just the cues, keeping capture and recognition independent.
 @MainActor
 final class RecordingCuePlayer {
-    typealias Play = (RecordingCue, @escaping @MainActor () -> Void) -> Void
+    typealias Play = @MainActor (RecordingCue, @escaping @MainActor () -> Void) -> Void
     private let play: Play
     private var queue: [RecordingCue] = []
 
@@ -84,5 +96,46 @@ final class RecordingCuePlayer {
             self.queue.removeFirst()
             self.playNext()
         }
+    }
+}
+
+/// Bluetooth headsets can switch from narrowband microphone audio back
+/// to stereo after capture stops. Wait only on the cue playback path.
+enum HeadsetOutput {
+    static func waitForPlayback(
+        sampleRate: () -> Double? = bluetoothRate,
+        sleep: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    ) async {
+        // Another app may keep the headset microphone open indefinitely.
+        for _ in 0..<24 {
+            guard let rate = sampleRate() else { return }
+            if rate >= 44_100 { break }
+            await sleep(.milliseconds(25))
+        }
+        // The Bluetooth output restarts shortly after the format changes.
+        await sleep(.milliseconds(175))
+    }
+
+    private static func bluetoothRate() -> Double? {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        let device = property(system, kAudioHardwarePropertyDefaultOutputDevice, AudioDeviceID(0))
+        guard device != kAudioObjectUnknown else { return nil }
+        switch property(device, kAudioDevicePropertyTransportType, UInt32(0)) {
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE:
+            return property(device, kAudioDevicePropertyNominalSampleRate, 0.0)
+        default:
+            return nil
+        }
+    }
+
+    private static func property<T>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: T) -> T {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<T>.size)
+        var value = initial
+        let status = withUnsafeMutableBytes(of: &value) { buffer in
+            AudioObjectGetPropertyData(id, &address, 0, nil, &size, buffer.baseAddress!)
+        }
+        return status == noErr ? value : initial
     }
 }

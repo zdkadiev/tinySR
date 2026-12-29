@@ -7,7 +7,7 @@ Offline dictation for macOS. One global shortcut inserts speech into the focused
 1. Open `~/Applications/TinySR.app`. TinySR asks for Accessibility access at startup if it needs it. Approve access in System Settings so it can type into the focused editor. Without access, dictation goes to the clipboard.
 2. Click the dot in the menu bar and click **Allow** beside Microphone. Choose **Auto** to detect English or Russian for each recording. In editors that allow revisions, TinySR can correct the initial choice when you finish. Select 🇺🇸 English or 🇷🇺 Russian to fix the language for short phrases.
 3. Focus an editor. The default shortcut is **⌥ Space**. In **Toggle** mode (the default), press once to start, wait for Earth to appear, then speak. Press again to finish. Select **Hold to talk** to record while holding the shortcut and finish on release. A recording stops at five minutes.
-4. Choose **Live** (the default) to type as you speak or **On Release** to insert the full transcript once recording stops. In **Toggle** mode, the second press ends the recording. **Dictation sounds** plays a tone when the microphone is ready, a second when recording stops, and a short chime when TinySR inserts or copies your text.
+4. Choose **Live** (the default) to type as you speak or **On Release** to insert the full transcript once recording stops. In **Toggle** mode, the second press ends the recording. **Dictation sounds** plays one tone when the microphone is ready and another when it stops.
 
 ## Shortcuts
 
@@ -30,7 +30,7 @@ TinySR registers conventional hotkeys with macOS. For paired keys and double tap
 
 ## Living Sun
 
-The sun breathes from the center out. Speech expands the corona horizontally while the textured disk stays round. The three speech bands drive the disk, curling flames, and glow independently. Colors converge during transcription. Successful delivery ends with a pulse and fade. The **Dictation sounds** switch controls all three cues. It defaults to on and respects an existing mute setting. TinySR plays the installed macOS dictation sounds at system volume and falls back to Bottle and Pop. The Tink sound confirms successful delivery. If you stop quickly, the start tone finishes before the stop tone plays. Cancellation stays silent.
+The sun breathes from the center out. Speech expands the corona horizontally while the textured disk stays round. The three speech bands drive the disk, curling flames, and glow independently. Colors converge during transcription. Successful delivery ends with a pulse and fade. The **Dictation sounds** switch controls the two recording cues. It defaults to on and respects an existing mute setting. TinySR plays the installed macOS dictation sounds at system volume and falls back to Bottle and Pop. If you stop quickly, the start tone finishes before the stop tone plays. With Bluetooth headphones, the stop tone briefly waits for the audio output to switch back to stereo. Transcription continues during that wait. Cancellation stays silent.
 
 Earth marks the first captured samples. It starts at twelve o’clock, eases clockwise one tick each second and completes a lap every minute. The orbit's tilt and proportions vary between recordings. The globe turns on an inclined axis with independently drifting clouds and a sunlit hemisphere. The panel is click-through and never takes keyboard focus.
 
