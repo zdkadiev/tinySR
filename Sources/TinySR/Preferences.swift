@@ -80,15 +80,14 @@ final class SettingsPanel: NSViewController {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
-        stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 12, right: 16)
-        // Measure the stack independently of the popover's previous content height.
-        // NSPopover supplies the glass behind the entire menu on macOS 26.
-        view = ReadableContentView(radius: 14)
+        stack.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 14, right: 20)
+        let content = GlassContent(size: .zero, radius: 26)
+        view = content.wrapInGlass()
         stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
+        content.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            stack.topAnchor.constraint(equalTo: view.topAnchor)
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            stack.topAnchor.constraint(equalTo: content.topAnchor)
         ])
 
         let rowWidth: CGFloat = 320
@@ -130,18 +129,23 @@ final class SettingsPanel: NSViewController {
         func button(_ item: NSButton, title: String, action: Selector) {
             item.bezelStyle = .rounded
             item.setButtonType(.momentaryPushIn)
-            item.font = .systemFont(ofSize: NSFont.systemFontSize(for: item.controlSize), weight: .medium)
+            item.controlSize = .large
+            item.font = .systemFont(ofSize: 13, weight: .medium)
             item.title = title
             item.target = self
             item.action = action
         }
 
-        languages.segmentDistribution = .fillEqually
-        languages.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+        for control in [languages, mode, output] {
+            control.controlSize = .large
+            control.font = .systemFont(ofSize: 13, weight: .medium)
+            control.segmentDistribution = .fillEqually
+            control.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+            control.target = self
+        }
         for (index, language) in Language.allCases.enumerated() {
             languages.setToolTip(language.title, forSegment: index)
         }
-        languages.target = self
         languages.action = #selector(changeLanguage)
         languages.setAccessibilityLabel("Speech language")
         row([icon("globe"), title("Language"), spacer(), languages])
@@ -167,26 +171,19 @@ final class SettingsPanel: NSViewController {
         shortcut.widthAnchor.constraint(greaterThanOrEqualToConstant: controlWidth).isActive = true
         shortcut.setAccessibilityLabel("Change dictation shortcut")
         shortcut.pressureConfiguration = NSPressureConfiguration(pressureBehavior: .primaryDeepClick)
-        let keyRow = row([icon("keyboard"), title("Shortcut"), spacer(), shortcut])
-        stack.setCustomSpacing(6, after: keyRow)
+        row([icon("keyboard"), title("Shortcut"), spacer(), shortcut])
         errorLabel.font = .systemFont(ofSize: 13, weight: .medium)
         errorLabel.textColor = .labelColor
         errorLabel.lineBreakMode = .byWordWrapping
         errorLabel.maximumNumberOfLines = 3
         errorLabel.widthAnchor.constraint(equalToConstant: rowWidth).isActive = true
         stack.addArrangedSubview(errorLabel)
-        mode.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
-        mode.segmentDistribution = .fillEqually
-        mode.target = self
         mode.action = #selector(choosePressMode)
         mode.setAccessibilityLabel("Recording mode")
         mode.setToolTip("Hold the shortcut to record and release to finish", forSegment: 0)
         mode.setToolTip("Press once to start and again to finish", forSegment: 1)
         row([icon("record.circle"), title("Mode"), spacer(), mode])
 
-        output.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
-        output.segmentDistribution = .fillEqually
-        output.target = self
         output.action = #selector(chooseOutput)
         output.setAccessibilityLabel("Text output")
         output.setToolTip("Type as you speak", forSegment: 0)
@@ -195,7 +192,6 @@ final class SettingsPanel: NSViewController {
 
         divide()
         let quit = NSButton()
-        quit.controlSize = .small
         button(quit, title: "Quit", action: #selector(quitApp))
         row([spacer(), quit])
         refresh()
@@ -226,7 +222,10 @@ final class SettingsPanel: NSViewController {
         shortcut.toolTip = listening ? nil : "Click to record a new shortcut"
         errorLabel.isHidden = panelError == nil
         errorLabel.stringValue = panelError ?? ""
-        preferredContentSize = stack.fittingSize
+        let size = stack.fittingSize
+        guard size != preferredContentSize else { return }
+        preferredContentSize = size
+        (view.window as? SettingsWindow)?.fitMenu()
     }
 
     func showError(_ message: String?) {
@@ -264,7 +263,7 @@ final class SettingsPanel: NSViewController {
             guard let self else { return event }
             switch event.type {
             case .leftMouseDown:
-                // Capture a press anywhere in the popover before a control
+                // Capture a press anywhere in the menu before a control
                 // can enter its own tracking loop and consume the release.
                 guard event.window === self.view.window else { return event }
                 self.timeout?.cancel()

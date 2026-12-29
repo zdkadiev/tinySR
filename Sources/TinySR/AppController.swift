@@ -2,13 +2,13 @@ import AppKit
 import AVFoundation
 
 @MainActor
-final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppController: NSObject, NSApplicationDelegate {
     private let capture: AudioCapture
     private let settings: Preferences
     private let shortcut: GlobalShortcut
     private let microphoneAccess: () -> AVAuthorizationStatus
     private let playCue: (RecordingCue) -> Void
-    private let popover = NSPopover()
+    private let menu = SettingsWindow()
     private lazy var panel = SettingsPanel(settings: settings)
     private let indicator: Indicator
     private var statusItem: NSStatusItem?
@@ -37,9 +37,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem?.button?.target = self
         statusItem?.button?.action = #selector(togglePanel)
-        popover.behavior = .transient
-        popover.delegate = self
-        popover.contentViewController = panel
+        menu.contentViewController = panel
         panel.onRecordShortcut = { [weak self] in
             self?.awaitingAccessibility = false
             self?.shortcut.beginCapture { [weak self] in self?.panel.recordForceClick() }
@@ -79,7 +77,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         retryShortcutIfTrusted()
-        if popover.isShown { panel.refresh() }
+        if menu.isVisible { panel.refresh() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -125,27 +123,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             cancelRecording()
             return
         }
-        if popover.isShown { popover.performClose(nil) } else { showPanel() }
+        if menu.isVisible { menu.dismiss() } else { showPanel() }
     }
 
     private func showPanel() {
         guard let button = statusItem?.button else { return }
         NSApp.activate()
         panel.refresh()
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        panel.view.window?.makeKey()
+        menu.show(below: button)
         UserDefaults.standard.set(true, forKey: "hasShownLiveSettings")
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        panel.cancelShortcut()
     }
 
     private func handle(down: Bool) {
         let action = gate.handle(down: down, mode: settings.mode, recording: recording != nil)
         guard let action, processing == nil else { return }
-        if popover.isShown {
-            popover.performClose(nil)
+        if menu.isVisible {
+            menu.dismiss()
             indicator.show("Focus a text field and try again", symbol: "text.cursor")
             return
         }

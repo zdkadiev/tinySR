@@ -83,6 +83,41 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     #expect(Language(rawValue: "uk") == nil)
 }
 
+@MainActor @Test func glassMenuResizesBelowItsAnchorAndCancelsShortcutCapture() throws {
+    _ = NSApplication.shared
+    let (name, store) = temporaryPreferences()
+    defer { store.removePersistentDomain(forName: name) }
+    let settings = Preferences(store: store)
+    let panel = SettingsPanel(settings: settings)
+    let window = SettingsWindow()
+    window.contentViewController = panel
+    defer { window.dismiss() }
+    #expect(!window.isOpaque && window.backgroundColor == .clear)
+    #expect(window.hasShadow && window.canBecomeKey)
+    #if compiler(>=6.2)
+    if #available(macOS 26, *) {
+        let glass = try #require(window.contentView as? NSGlassEffectView)
+        #expect(glass.style == .clear)
+        #expect(glass.contentView is GlassContent)
+    }
+    #endif
+
+    window.fitMenu()
+    let initial = window.frame
+    #expect(initial.size == panel.preferredContentSize)
+    panel.showError("This shortcut is already taken. Choose a different shortcut and try again.")
+    #expect(window.frame.maxY == initial.maxY)
+    #expect(window.frame.height > initial.height)
+    panel.showError(nil)
+    #expect(window.frame == initial)
+
+    var restored: [Shortcut] = []
+    panel.onRegister = { restored.append($0) }
+    panel.startRecordingShortcut()
+    window.cancelOperation(nil)
+    #expect(restored == [settings.shortcut])
+}
+
 @MainActor @Test func settingsFitAndCaptureALocalKey() async throws {
     _ = NSApplication.shared
     let (name, store) = temporaryPreferences()
@@ -118,7 +153,8 @@ private func temporaryPreferences() -> (String, UserDefaults) {
         for (appearance, title) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             window.appearance = NSAppearance(named: appearance)
             window.backgroundColor = NSColor.windowBackgroundColor
-            let view = panel.view
+            // The compositor draws glass separately. Cache the controls inside it.
+            let view = try #require(descendants(panel.view).first { $0 is GlassContent })
             view.wantsLayer = true
             window.effectiveAppearance.performAsCurrentDrawingAppearance {
                 view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor

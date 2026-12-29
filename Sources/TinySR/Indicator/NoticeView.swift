@@ -1,32 +1,5 @@
 import AppKit
 
-/// Leave the native material visible unless the user needs a solid reading surface.
-@MainActor
-final class ReadableContentView: NSView {
-    private let radius: CGFloat
-
-    init(radius: CGFloat) {
-        self.radius = radius
-        super.init(frame: .zero)
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self, selector: #selector(updateContrast),
-            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    @objc private func updateContrast() { needsDisplay = true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let workspace = NSWorkspace.shared
-        guard workspace.accessibilityDisplayShouldReduceTransparency
-                || workspace.accessibilityDisplayShouldIncreaseContrast else { return }
-        NSColor.textBackgroundColor.withAlphaComponent(1).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-    }
-}
-
 /// A noninteractive message, shared by the standalone panel and the in-recording warning.
 @MainActor
 enum NoticeView {
@@ -46,9 +19,7 @@ enum NoticeView {
         let height = ceil(textSize.height)
         let size = NSSize(width: width + inset * 2 + iconWidth + gap, height: max(44, height + 22))
         let radius = min(size.height / 2, 22)
-        let content = ReadableContentView(radius: radius)
-        content.frame = NSRect(origin: .zero, size: size)
-        content.autoresizingMask = [.width, .height]
+        let content = GlassContent(size: size, radius: radius)
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             ?? NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil)
         let glyph = NSImageView(frame: NSRect(x: inset, y: (size.height - iconWidth) / 2,
@@ -61,23 +32,6 @@ enum NoticeView {
         content.addSubview(glyph)
         content.addSubview(label)
 
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            let glass = NSGlassEffectView(frame: content.frame)
-            glass.style = .regular
-            glass.cornerRadius = radius
-            glass.contentView = content
-            return glass
-        }
-        #endif
-        let effect = NSVisualEffectView(frame: content.frame)
-        effect.material = .popover
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = radius
-        effect.layer?.masksToBounds = true
-        effect.addSubview(content)
-        return effect
+        return content.wrapInGlass()
     }
 }
