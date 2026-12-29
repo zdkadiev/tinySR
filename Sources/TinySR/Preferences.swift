@@ -139,7 +139,7 @@ final class SettingsPanel: NSViewController {
         row([icon("globe"), NSTextField(labelWithString: "Language"), spacer(), languages])
 
         sound.setAccessibilityLabel("Dictation sounds")
-        sound.toolTip = "Play a tone when the microphone is ready and when recording stops"
+        sound.toolTip = "Play tones when recording starts, when it stops, and when text is inserted or copied"
         sound.target = self
         sound.action = #selector(changeDictationSounds)
         row([icon("speaker.wave.1"), NSTextField(labelWithString: "Dictation sounds"), spacer(), sound])

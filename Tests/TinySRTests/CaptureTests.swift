@@ -166,7 +166,7 @@ private final class FixtureMicrophone: RecordingInput {
     }
 }
 
-@MainActor @Test func quickReleaseWaitsForTheStartToneToFinish() throws {
+@MainActor @Test func recordingAndDeliveryCuesPlayInOrderAcrossQuickRecordings() throws {
     var played: [RecordingCue] = []
     var complete: (@MainActor () -> Void)?
     let player = RecordingCuePlayer { cue, finished in
@@ -175,14 +175,15 @@ private final class FixtureMicrophone: RecordingInput {
     }
     player.enqueue(.start)
     player.enqueue(.stop)
+    player.enqueue(.completed)
     player.enqueue(.start)
     #expect(played == [.start])
-    for count in 2...3 {
+    for count in 2...4 {
         let finish = try #require(complete)
         complete = nil
         finish()
         try #require(played.count == count)
     }
-    #expect(played == [.start, .stop, .start])
+    #expect(played == [.start, .stop, .completed, .start])
     complete?()
 }

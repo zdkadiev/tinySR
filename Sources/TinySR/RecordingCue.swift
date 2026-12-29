@@ -3,14 +3,18 @@ import Foundation
 
 @MainActor
 enum RecordingCue {
-    case start, stop
+    case start, stop, completed
 
     private static let player = RecordingCuePlayer { cue, finished in
-        let tone = cue == .start ? begin : end
-        tone.play(finished)
+        switch cue {
+        case .start: begin.play(finished)
+        case .stop: end.play(finished)
+        case .completed: delivered.play(finished)
+        }
     }
-    private static let begin = Tone("dt-begin", fallback: "Tink")
-    private static let end = Tone("dt-confirm", fallback: "Pop")
+    private static let begin = Tone(dictation: "dt-begin", system: "Bottle")
+    private static let end = Tone(dictation: "dt-confirm", system: "Pop")
+    private static let delivered = Tone(system: "Tink")
 
     func play() {
         Self.player.enqueue(self)
@@ -24,11 +28,11 @@ private final class Tone: NSObject, AVAudioPlayerDelegate {
     private let audio: AVAudioPlayer?
     private var completion: (@MainActor () -> Void)?
 
-    init(_ name: String, fallback: String) {
-        let paths = [
-            "/System/Library/PrivateFrameworks/AssistantServices.framework/Resources/\(name).caf",
-            "/System/Library/Sounds/\(fallback).aiff"
-        ]
+    init(dictation: String? = nil, system: String) {
+        var paths = ["/System/Library/Sounds/\(system).aiff"]
+        if let dictation {
+            paths.insert("/System/Library/PrivateFrameworks/AssistantServices.framework/Resources/\(dictation).caf", at: 0)
+        }
         audio = paths.lazy.compactMap { try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: $0)) }.first
         super.init()
         audio?.delegate = self

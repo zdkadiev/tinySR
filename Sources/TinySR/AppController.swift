@@ -247,10 +247,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 let outcome = await active.deliver(result.text)
                 try Task.checkCancellation()
                 switch outcome {
-                case .inserted, .pasted:
-                    indicator.success(sound: false)
-                case .copied:
-                    indicator.success(sound: false, copied: true)
+                case .inserted, .pasted, .copied:
+                    if settings.dictationSounds { playCue(.completed) }
+                    indicator.success(sound: false, copied: outcome == .copied)
                 case .focusChanged:
                     indicator.show("Focus changed · Insertion stopped", symbol: "text.cursor")
                 case .unavailable:
