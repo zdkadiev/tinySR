@@ -165,11 +165,12 @@ final class Dictation {
             } catch SpeechError.noSpeech {
                 await segment.writer?.settle()
                 segment.writer?.endPasting()
+                if let writer = segment.writer, writer.hasWritten {
+                    _ = await writer.cancel()
+                }
                 if segment.writer?.sealed == true {
                     heardSpeech = true
                     receipt = segment.writer?.lastCommit
-                } else if let writer = segment.writer, writer.hasWritten {
-                    _ = await writer.cancel()
                 }
                 continue
             } catch where segment !== current {

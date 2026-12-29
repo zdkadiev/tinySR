@@ -57,17 +57,6 @@ final class CaretWriter {
     private(set) var sealed = false
     private(set) var lastCommit: InsertedPhrase?
 
-    func seal(_ text: String) async -> Bool {
-        let resume = accepting
-        let result = await finish(text)
-        guard result == .inserted || result == .pasted else { return false }
-        lastCommit = await receipt()
-        anchor = expectedSelection
-        written = ""
-        sealed = true
-        accepting = resume && blocked == nil
-        return true
-    }
     private var accepting = true
     private var editing = false
     private var blocked: InsertionTarget.Outcome?
@@ -79,6 +68,18 @@ final class CaretWriter {
         let selectable = await destination.canSelect
         let screenCoordinates = await destination.usesScreenCoordinates
         canRevise = !screenCoordinates && anchor?.length == 0 && selectable
+    }
+
+    func seal(_ text: String) async -> Bool {
+        let resume = accepting
+        let result = await finish(text)
+        guard result == .inserted || result == .pasted else { return false }
+        lastCommit = await receipt()
+        anchor = expectedSelection
+        written = ""
+        sealed = true
+        accepting = resume && blocked == nil
+        return true
     }
 
     /// Keep a user's pre-existing selection intact until the final result.

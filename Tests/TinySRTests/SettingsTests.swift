@@ -26,6 +26,8 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     #expect(settings.mode == .toggle)
     #expect(settings.output == .live)
     #expect(settings.shortcut == .initial)
+    #expect(settings.undoShortcut == nil)
+    settings.undoShortcut = .hotkey(code: UInt16(kVK_F16), modifiers: 0, key: "F16")
     #expect(settings.language == .automatic)
     settings.mode = .hold
     settings.output = .onRelease
@@ -38,6 +40,9 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     #expect(Preferences(store: store).output == .live)
     #expect(next.language == .russian)
     #expect(next.shortcut == settings.shortcut)
+    #expect(next.undoShortcut == settings.undoShortcut)
+    next.undoShortcut = nil
+    #expect(Preferences(store: store).undoShortcut == nil)
     store.set(Data([0]), forKey: "shortcut")
     #expect(Preferences(store: store).shortcut == .initial)
 }

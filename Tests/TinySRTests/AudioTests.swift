@@ -169,3 +169,34 @@ func meterSeparatesSpeechBandsAfterResampling(frequency: Double) throws {
     #expect(recording.meter.failed)
     #expect(try recording.finish(keepingValidAudio: true).count == 1024)
 }
+
+@Test func continuousExceedsFiveMinutesWhileOrdinaryCaptureStops() throws {
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+    let source = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16000))
+    source.frameLength = 16000
+    let ordinary = try SampleBuffer(format: format, analyze: false)
+    let continuous = try SampleBuffer(format: format, analyze: false)
+    continuous.allowContinuous()
+    for buffer in [ordinary, continuous] {
+        buffer.pauseBuffering(true)
+        for _ in 0..<301 { buffer.receive(source) }
+        #expect(try buffer.finish().isEmpty)
+    }
+    #expect(ordinary.meter.frames == 300 * 16000)
+    #expect(continuous.meter.frames == 301 * 16000)
+}
+
+@Test func stalledContinuousConsumerFailsClosedWithoutDroppingEarlierSamples() async throws {
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+    let source = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
+    source.frameLength = 512
+    let (stream, output) = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    let buffer = try SampleBuffer(format: format, stream: output)
+    buffer.allowContinuous()
+    buffer.receive(source)
+    buffer.receive(source)
+    #expect(buffer.meter.failed)
+    var iterator = stream.makeAsyncIterator()
+    #expect(await iterator.next()?.count == 512)
+    #expect(await iterator.next() == nil)
+}

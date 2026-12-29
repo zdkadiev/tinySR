@@ -189,3 +189,16 @@ private func scoredPreview(_ text: String, scores: [Double], shift: Double = 0) 
     #expect(try stream.consume(recognitionEvent(["We", "can", "go"]))?.committed == "We")
     #expect(try stream.consume(recognitionEvent(["We", "can", "leave"]))?.committed == "We can")
 }
+
+@Test func speculativeEndDoesNotSwitchUntilMatchingCommit() throws {
+    var words = LiveWords()
+    _ = try words.consume(Data(#"[{"type":"eou","at":1.3,"p":0.92}]"#.utf8))
+    #expect(words.takeBoundary() == nil)
+    _ = try words.consume(Data(#"[{"type":"commit","words":[{"text":"Yes.","end":1.1}]}]"#.utf8))
+    #expect(words.takeBoundary() == 1.3)
+    #expect(words.takeBoundary() == nil)
+    #expect(words.takeCommit() == "Yes.")
+    #expect(words.final.isEmpty && words.frozenWords.isEmpty)
+    _ = try words.consume(Data(#"[{"type":"eou","at":2.5,"p":0.4},{"type":"commit","words":[{"text":"No."}]}]"#.utf8))
+    #expect(words.takeBoundary() == nil)
+}

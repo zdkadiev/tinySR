@@ -16,6 +16,7 @@ private func residentMB() -> Double {
 private actor ReplaySource {
     let fixture: [Float]
     let duration: Int
+    var checkpoint = 0
     var offset = 0
     var commits = 0
 
@@ -27,8 +28,12 @@ private actor ReplaySource {
     func committed() { commits += 1 }
 
     func next() -> [Float]? {
-        if offset % (60 * Recognizer.sampleRate) == 0 {
-            print("seconds=\(offset / Recognizer.sampleRate) residentMB=\(residentMB()) commits=\(commits)")
+        if offset >= checkpoint {
+            checkpoint += 10 * Recognizer.sampleRate
+            let rss = residentMB()
+            let line = "seconds=\(offset / Recognizer.sampleRate) residentMB=\(rss) commits=\(commits)\n"
+            FileHandle.standardOutput.write(Data(line.utf8))
+            if rss > 1600 { exit(2) }
         }
         guard offset < duration else { return nil }
         let start = offset % fixture.count
@@ -42,7 +47,7 @@ private actor ReplaySource {
     static func main() async throws {
         let args = CommandLine.arguments
         let models = URL(fileURLWithPath: args[1])
-        GPUEncoder.start(in: models, wait: true)
+        if !args.contains("--cpu") { GPUEncoder.start(in: models, wait: true) }
         let silence = args[2] == "silence"
         let samples = silence ? Array(repeating: Float(0), count: 16000)
             : try SampleBuffer.read(URL(fileURLWithPath: args[2]))

@@ -337,3 +337,76 @@ private final class RoutedInput: RecordingInput {
         #expect(result.text.lowercased().components(separatedBy: "проект").count == 2)
     }
 }
+
+@MainActor @Test func blockedDuringStartupNeverBuffersTheFirstTap() async throws {
+    let suite = "TinySR.Start.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = Preferences(store: defaults)
+    for timing in OutputTiming.allCases {
+        settings.output = timing
+        let capture = AudioCapture { stream in
+            let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+            let buffer = try SampleBuffer(format: format, stream: stream)
+            let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
+            pcm.frameLength = 1024
+            buffer.receive(pcm)
+            return RoutedInput(buffer)
+        }
+        let session = Dictation(capture: capture, settings: settings, recognizer: Recognizer(models: testModels))
+        try await session.begin(at: nil)
+        #expect(session.insertionStopped)
+        let result = try await capture.finish(session.id)
+        #expect(result.frames == 1024 && result.samples.isEmpty)
+        await session.cancel()
+    }
+}
+
+private actor DeliveredPhrases {
+    var values: [String] = []
+    func add(_ text: String) { values.append(text) }
+}
+
+@Test func continuousFreezesBothUtterancesAcrossSilence() async throws {
+    let a = try speechFile(voice: "Samantha", phrase: "Please open the project before lunch.")
+    defer { try? FileManager.default.removeItem(at: a) }
+    let b = try speechFile(voice: "Milena", phrase: "Проверь последние изменения и запусти все тесты.")
+    defer { try? FileManager.default.removeItem(at: b) }
+    let silence = [Float](repeating: 0, count: 4 * Recognizer.sampleRate)
+    let samples = try SampleBuffer.read(a) + silence + SampleBuffer.read(b) + silence
+    let input = AsyncStream<[Float]> { output in
+        for offset in stride(from: 0, to: samples.count, by: 1024) {
+            output.yield(Array(samples[offset..<min(offset + 1024, samples.count)]))
+        }
+        output.finish()
+    }
+    let phrases = DeliveredPhrases()
+    do {
+        let tail = try await Recognizer(models: testModels).continuous(input, language: .automatic,
+            onDraft: { _ in }, onCommit: { await phrases.add($0) })
+        await phrases.add(tail.text)
+    } catch SpeechError.noSpeech {}
+    let result = await phrases.values.joined(separator: " ").lowercased()
+    #expect(result.components(separatedBy: "project").count == 2)
+    #expect(result.components(separatedBy: "тест").count == 2)
+}
+
+@Test func finishedTerminalPhrasesApplyCorrectionBeforeFirstWrite() async throws {
+    let url = try speechFile(voice: "Samantha", phrase: "Please open the project before lunch.")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let samples = try SampleBuffer.read(url) + [Float](repeating: 0, count: 24000)
+    let input = AsyncStream<[Float]> { output in
+        for offset in stride(from: 0, to: samples.count, by: 1024) {
+            output.yield(Array(samples[offset..<min(offset + 1024, samples.count)]))
+        }
+        output.finish()
+    }
+    let phrases = DeliveredPhrases()
+    var engine = Recognizer(models: testModels)
+    engine.profile = AppProfile(terms: [.init(term: "ProjectX", spoken: "project")], finishedPhrases: true)
+    let result = try await engine.listen(to: input, language: .english, reviseOnRelease: false) {
+        await phrases.add($0.committed)
+    }
+    #expect(result.text.contains("ProjectX"))
+    #expect(await phrases.values.allSatisfy { $0.contains("ProjectX") })
+}

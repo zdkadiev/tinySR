@@ -10,5 +10,6 @@ swiftc -parse-as-library -O -whole-module-optimization -swift-version 6 -I Sourc
     Tools/Replay/Continuous.swift -o "$out/continuous"
 models=dist/gpu/TinySR.app/Contents/Resources/Models
 say -v Samantha -r 165 -o "$out/loop.aiff" "Please open the project and run the tests before the next release and make sure you check all the changes in the editor again"
+if [[ "${2:-}" == "build" ]]; then exit; fi
 "$out/continuous" "$models" silence 60
 "$out/continuous" "$models" "$out/loop.aiff" "${1:-60}"

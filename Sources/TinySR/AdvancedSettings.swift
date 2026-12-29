@@ -9,7 +9,10 @@ final class AdvancedSettings {
             window.makeKeyAndOrderFront(nil)
             return
         }
-        let window = NSWindow(contentViewController: NSHostingController(rootView: ProfileEditor(settings: settings, bindUndo: bindUndo)))
+        let editor = ProfileEditor(settings: settings, bindUndo: bindUndo) { [weak self] in
+            self?.window?.close()
+        }
+        let window = NSWindow(contentViewController: NSHostingController(rootView: editor))
         window.title = "TinySR Settings"
         window.isReleasedWhenClosed = false
         window.center()
@@ -27,13 +30,19 @@ private struct ProfileEditor: View {
     @State private var bundle = ""
     @State private var newBundle = ""
     @State private var error = ""
-    @Environment(\.dismiss) private var dismiss
+    let dismiss: () -> Void
 
-    init(settings: Preferences, bindUndo: @escaping (Shortcut?) throws -> Void) {
+    init(settings: Preferences, bindUndo: @escaping (Shortcut?) throws -> Void, dismiss: @escaping () -> Void) {
+        self.dismiss = dismiss
         self.bindUndo = bindUndo
         _undo = State(initialValue: settings.undoShortcut)
         self.settings = settings
         _profiles = State(initialValue: settings.profiles)
+    }
+
+    private func applicationName(_ id: String) -> String {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return id }
+        return url.deletingPathExtension().lastPathComponent + " · " + id
     }
 
     private var profile: Binding<AppProfile> {
@@ -49,7 +58,7 @@ private struct ProfileEditor: View {
                 Picker("Application", selection: $bundle) {
                     Text("Default").tag("")
                     ForEach(profiles.applications.keys.sorted(), id: \.self) { id in
-                        Text(id).tag(id)
+                        Text(applicationName(id)).tag(id)
                     }
                 }
                 Button("Remove") {
@@ -96,6 +105,9 @@ private struct ProfileEditor: View {
                 }
                 Button("Clear") { stopCapture(); undo = nil }
             }.onDisappear { stopCapture() }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+                stopCapture()
+            }
             Divider()
             Text("Dictionary").font(.headline)
             Text("Application entries take priority over defaults. Changes apply to the next recording.")
@@ -117,9 +129,10 @@ private struct ProfileEditor: View {
                 Button("Add term") { profile.wrappedValue.terms.append(VocabularyEntry(term: "")) }
                 Spacer()
                 Text(error).foregroundStyle(.red)
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { stopCapture(); dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
                     do {
+                        stopCapture()
                         try bindUndo(undo)
                         do { try settings.save(profiles) }
                         catch { try? bindUndo(settings.undoShortcut); throw error }

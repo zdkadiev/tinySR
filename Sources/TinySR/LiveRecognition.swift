@@ -116,6 +116,7 @@ struct LiveWords {
         let p: Double?
     }
 
+    private(set) var frozenWords: [WordStream.Word] = []
     private var tentativeEnd: Double?
     private(set) var confirmedEnd: Double?
 
@@ -134,6 +135,7 @@ struct LiveWords {
 
     mutating func consume(_ data: Data) throws -> LiveText? {
         let events = try JSONDecoder().decode([Event].self, from: data)
+        frozenWords.removeAll(keepingCapacity: true)
         var next = current
         for event in events {
             switch event.type {
@@ -148,6 +150,7 @@ struct LiveWords {
                     confirmedEnd = end
                     tentativeEnd = nil
                 }
+                frozenWords.append(contentsOf: words)
                 confirmed.append(phrases?.commit(words) ?? words)
                 let text = confirmed.singleLine
                 next = LiveText(committed: text, visible: text)
@@ -177,6 +180,7 @@ struct LiveWords {
     /// Release committed text after a Continuous writer takes ownership.
     mutating func takeCommit() -> String {
         let text = current.committed
+        frozenWords.removeAll(keepingCapacity: true)
         confirmed = WordStream()
         current = LiveText(committed: "", visible: "")
         return text
@@ -226,6 +230,25 @@ private final class LiveDecoder {
 
     func takeCommit() -> String { words.takeCommit() }
 
+    /// Finish an uninterrupted window with right context. Keep the final
+    /// words as audio for the next window, cutting between timed words.
+    func splitWindow(count: Int) throws -> (text: String, cut: Int) {
+        _ = try consume(tinyasr_session_finish(session))
+        let frozen = words.frozenWords
+        let rate = Double(Recognizer.sampleRate)
+        let deadline = Double(count) / rate - 1.5
+        for index in frozen.indices.dropFirst().reversed() {
+            guard let end = frozen[index - 1].end, let start = frozen[index].start,
+                  frozen[index].join != true else { continue }
+            let midpoint = (end + start) / 2 - 0.16
+            guard midpoint > deadline - 3, midpoint <= deadline else { continue }
+            var prefix = WordStream()
+            prefix.append(Array(frozen[..<index]))
+            return (prefix.singleLine, Int((midpoint * rate).rounded()))
+        }
+        return (words.final, count)
+    }
+
     func configureContinuous(_ profile: AppProfile) {
         let context = profile.context
         if !context.isEmpty { tinyasr_session_set_context(session, context, nil, nil, profile.weight(language)) }
@@ -264,6 +287,7 @@ extension Recognizer {
         var priorLanguage: Language?
         var boundary: Int?
         var checkAt = 0
+        var retries = 0
         var samples = [Float]()
         var decoder: LiveDecoder?
         var background: FileDecoder?
@@ -300,6 +324,9 @@ extension Recognizer {
                     guard guess.confidence >= 0.6 || samples.count - onset >= 2 * detectionInterval else {
                         continue
                     }
+                    if priorLanguage != nil, guess.confidence < 0.8, samples.count - onset < 2 * detectionInterval {
+                        continue
+                    }
                     selected = guess.confidence < 0.8 ? priorLanguage ?? guess.language : guess.language
                 }
                 if reviseOnRelease { background = try? FileDecoder(model: model, language: selected, profile: profile) }
@@ -314,6 +341,11 @@ extension Recognizer {
                 let guess: (language: Language, confidence: Float)
                 do { guess = try detect(in: span) }
                 catch SpeechError.noSpeech {
+                    checkAt = samples.count + detectionInterval
+                    continue
+                }
+                if guess.confidence < 0.8 && retries < 2 {
+                    retries += 1
                     checkAt = samples.count + detectionInterval
                     continue
                 }
@@ -350,6 +382,7 @@ extension Recognizer {
                 }
                 if language == .automatic, cut > 0 {
                     // The current push already consumed the small tail after the time stamp.
+                    retries = 0
                     boundary = samples.count
                     checkAt = samples.count + 2 * detectionInterval
                 }
@@ -434,18 +467,26 @@ extension Recognizer {
         var selected = language
         var onset = [Float]()
         var nextProbe = Self.sampleRate * 4 / 5
-        var idle = 0
+        var window = [Float]()
         var hasDraft = false
         for await chunk in input {
             try Task.checkCancellation()
             var audio = chunk
             if decoder == nil {
-                if language == .automatic {
+                if language == .automatic && window.isEmpty {
                     onset.append(contentsOf: chunk)
                     guard onset.count >= nextProbe else { continue }
                     do {
                         let guess = try detect(in: onset)
-                        if selected == .automatic || guess.confidence >= 0.8 { selected = guess.language }
+                        // The first detection after silence can include only a
+                        // fraction of the new word. Allow two more probes before
+                        // carrying the old language into the next utterance.
+                        let threshold: Float = selected == .automatic ? 0.6 : 0.8
+                        if guess.confidence < threshold && onset.count < Self.sampleRate * 12 / 5 {
+                            nextProbe = onset.count + Self.sampleRate * 2 / 5
+                            continue
+                        }
+                        if selected == .automatic || guess.confidence >= threshold { selected = guess.language }
                     } catch SpeechError.noSpeech {
                         onset = Array(onset.suffix(Self.sampleRate))
                         nextProbe = onset.count + Self.sampleRate * 2 / 5
@@ -457,13 +498,14 @@ extension Recognizer {
                 }
                 decoder = try LiveDecoder(model: model, language: selected, appendOnly: false)
                 decoder?.configureContinuous(profile)
+                if !window.isEmpty { audio = window + chunk }
+                window = []
             }
+            window.append(contentsOf: audio)
             guard let active = decoder else { continue }
-            let update = try active.push(audio[...])
+            let update = try autoreleasepool { try active.push(audio[...]) }
             let ended = active.takeBoundary() != nil
-            idle += audio.count
             if let update {
-                idle = 0
                 var draft = update.visible
                 if !update.committed.isEmpty {
                     let frozen = active.takeCommit()
@@ -474,11 +516,17 @@ extension Recognizer {
                 hasDraft = !draft.isEmpty
                 if hasDraft { await onDraft(draft) }
             }
-            // Speech resets native context through Commit. Rotate idle sessions
-            // separately because pure silence produces no such events.
-            if (ended || idle >= 12 * Self.sampleRate) && !hasDraft {
+            if ended && !hasDraft {
                 decoder = nil
-                idle = 0
+                window = []
+            } else if window.count >= 14 * Self.sampleRate {
+                // A native pass can exceed the encoder's bounded window when
+                // repeated speech never supplies an unambiguous end point.
+                let split = try active.splitWindow(count: window.count)
+                if !split.text.isEmpty { try await onCommit(profile.formatted(split.text)) }
+                window = Array(window[split.cut...])
+                decoder = nil
+                hasDraft = false
             }
         }
         try Task.checkCancellation()
@@ -486,6 +534,7 @@ extension Recognizer {
             let tail = try decoder.finish()
             return Transcript(text: profile.formatted(tail.text), language: selected)
         }
+        if !window.isEmpty { return try transcribe(window, language: selected, reusing: model) }
         guard !onset.isEmpty else { throw SpeechError.noSpeech }
         return try transcribe(onset, language: language, reusing: model)
     }
