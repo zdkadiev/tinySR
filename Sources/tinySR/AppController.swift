@@ -150,7 +150,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func bind(_ key: Shortcut) throws {
         gate = ShortcutGate()
-        setIcon("circle.fill", title: "TinySR · \(key.display)")
+        setIcon("circle.fill", title: "tinySR · \(key.display)")
         awaitingAccessibility = false
         do {
             try shortcut.register(key)
@@ -331,7 +331,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func restoreIcon() {
-        setIcon("circle.fill", title: "TinySR · \(settings.shortcut.display)")
+        setIcon("circle.fill", title: "tinySR · \(settings.shortcut.display)")
     }
 
     private func discard(reportRetainedText: Bool = false) {

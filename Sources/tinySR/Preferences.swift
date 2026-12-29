@@ -181,8 +181,8 @@ final class SettingsPanel: NSViewController {
         divide()
         button(microphone.button, title: "Allow", action: #selector(allowMicrophone))
         button(insertion.button, title: "Enable…", action: #selector(allowInsertion))
-        microphone.button.toolTip = "Allow TinySR to record speech"
-        insertion.button.toolTip = "Allow TinySR to type into the focused editor"
+        microphone.button.toolTip = "Allow tinySR to record speech"
+        insertion.button.toolTip = "Allow tinySR to type into the focused editor"
         row([icon("mic"), title("Microphone"), spacer(), microphone])
         row([icon("accessibility"), title("Accessibility"), spacer(), insertion])
         divide()

@@ -1,6 +1,6 @@
 import AppKit
 import Testing
-@testable import TinySR
+@testable import tinySR
 
 /// Use AppKit's actual accessibility implementation, without opening a window
 /// or sending keyboard events to another process.

@@ -22,7 +22,7 @@ struct CaretEdit: Equatable {
     }
 }
 
-/// Read only what TinySR has already written. No full-document reads.
+/// Read only what tinySR has already written. No full-document reads.
 protocol CaretDestination: AnyObject, Sendable {
     var bundleID: String? { get }
     var focused: Bool { get async }

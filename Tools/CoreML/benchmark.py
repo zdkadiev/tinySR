@@ -1,4 +1,4 @@
-"""Run native TinySR against the same synthetic clips in each process."""
+"""Run native tinySR against the same synthetic clips in each process."""
 
 import argparse
 import json
@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / ".build/encoder"
-MODELS = ROOT / "dist/gpu/TinySR.app/Contents/Resources/Models"
+MODELS = ROOT / "dist/gpu/tinySR.app/Contents/Resources/Models"
 PHRASES = json.loads(Path(__file__).with_name("phrases.json").read_text())
 RATES = {
     "full": 165,

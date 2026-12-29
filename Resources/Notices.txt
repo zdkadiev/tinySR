@@ -1,4 +1,4 @@
-TinySR uses TinyASR from https://github.com/dkaraush/tinyasr
+tinySR uses TinyASR from https://github.com/dkaraush/tinyasr
 at 39021c5372df3d311c9968583c60331e03ab097b with the English, Russian
 and Ukrainian quantized model and TinyLID. TinyASR and its language models
 are offered under the GNU GPL version 3 or later. See TinyASR-LICENSE.txt.

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import TinySR
+@testable import tinySR
 
 @Test func liveEventsReplacePartialsAndKeepCommittedSentences() throws {
     var stream = LiveWords()

@@ -1,6 +1,6 @@
 import AppKit
 import Testing
-@testable import TinySR
+@testable import tinySR
 
 // Exercise the actual C callback without requesting access to another process.
 // AX registers on AccessibilityWork but invokes this function on the main run loop.

@@ -1,11 +1,17 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app="${TINYSR_APP:-$PWD/dist/TinySR.app}"
-binary="$app/Contents/MacOS/TinySR"
+app="${TINYSR_APP:-$PWD/dist/tinySR.app}"
+binary="$app/Contents/MacOS/tinySR"
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 codesign --verify --strict "$app"
+for key in CFBundleName CFBundleDisplayName CFBundleExecutable; do
+    [[ "$(plutil -extract "$key" raw "$app/Contents/Info.plist")" == tinySR ]]
+done
+[[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == local.tinysr.dictation ]]
+[[ "$(ls -1 "$app/Contents/MacOS")" == tinySR ]]
+[[ "$(ls -1 "$app/Contents/Resources" | grep -Fx tinySR.icns)" == tinySR.icns ]]
 file "$binary"
 otool -L "$binary" | awk 'NR > 1 && $1 !~ "^/(usr/lib|System/Library)/" { print "Unexpected dependency:", $1; exit 1 }'
 checksum="$PWD/Resources/Models.sha256"
@@ -33,6 +39,6 @@ fi
 echo "Native transcription and bundle checks passed."
 if [[ "${1:-}" == --measure ]]; then
     swiftc -parse-as-library -O -swift-version 6 -I Sources/CTinyASR -L .deps/tinyasr/target/release \
-        Sources/TinySR/{Audio,Profiles,Recognition,LiveRecognition,SpeechAnalyzer,Indicator/SpeechLevels}.swift Tools/Measure.swift -o "$dir/measure"
+        Sources/tinySR/{Audio,Profiles,Recognition,LiveRecognition,SpeechAnalyzer,Indicator/SpeechLevels}.swift Tools/Measure.swift -o "$dir/measure"
     "$dir/measure" "$app/Contents/Resources/Models" "$dir"/{en,ru}.wav
 fi

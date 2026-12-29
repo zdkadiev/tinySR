@@ -1,6 +1,6 @@
 import AppKit
 import Testing
-@testable import TinySR
+@testable import tinySR
 
 @MainActor @Test func pasteRestoresMultipleFormatsAndItems() throws {
     let board = NSPasteboard.withUniqueName()

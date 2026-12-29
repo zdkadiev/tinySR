@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 import Testing
-@testable import TinySR
+@testable import tinySR
 
 @MainActor
 private func animations(_ layer: CALayer) -> [CAAnimation] {

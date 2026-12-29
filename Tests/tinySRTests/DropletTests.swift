@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 import Testing
-@testable import TinySR
+@testable import tinySR
 
 private func rgb(_ color: CGColor) -> [CGFloat] {
     Array(color.components!.prefix(3))

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import TinySR
+@testable import tinySR
 
 @Test func profileInheritsAndMergesOnlyEnabledTerms() throws {
     var profiles = Profiles()
@@ -34,4 +34,14 @@ import Testing
                      .init(term: "NO", spoken: "SwiftUI"), .init(term: "bad\ncommand", spoken: "safe"),
                      .init(term: "PostgreSQL"), .init(term: "$1", spoken: "price")]
     #expect(profile.formatted("Гит статус гит агит гит_ safe postgresql price") == "SwiftUI git агит гит_ safe PostgreSQL $1")
+}
+
+@Test func preservesExistingProfileStorageAcrossCaseOnlyRename() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    #expect(Profiles.location(in: root).path.hasSuffix("/tinySR/Profiles.json"))
+    var old = Profiles()
+    old.defaults.terms = [.init(term: "PostgreSQL")]
+    try old.save(to: root.appending(path: "TinySR/Profiles.json"))
+    #expect(try Profiles.read(from: Profiles.location(in: root)) == old)
 }

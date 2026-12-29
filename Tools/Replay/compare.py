@@ -10,7 +10,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / ".build/replay"
-MODELS = ROOT / "dist/gpu/TinySR.app/Contents/Resources/Models"
+MODELS = ROOT / "dist/gpu/tinySR.app/Contents/Resources/Models"
 BASE = json.loads((HERE.parent / "CoreML/phrases.json").read_text())
 TERMS = json.loads((HERE / "terms.json").read_text())
 VOICES = {"en": "Samantha", "ru": "Milena"}

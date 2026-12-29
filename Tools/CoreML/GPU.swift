@@ -58,7 +58,7 @@ final class GPUEncoder: @unchecked Sendable {
             guard try predict(model, window, 0, silence, window.rawValue, &output, window.outputRows) else { return }
             lock.withLock { models[window] = model }
         } catch {
-            NSLog("TinySR Core ML startup failed for %d frames: %@", window.rawValue, error.localizedDescription)
+            NSLog("tinySR Core ML startup failed for %d frames: %@", window.rawValue, error.localizedDescription)
         }
     }
 
@@ -81,7 +81,7 @@ final class GPUEncoder: @unchecked Sendable {
                     return 1
                 }
             } catch {
-                NSLog("TinySR Core ML prediction failed: %@", error.localizedDescription)
+                NSLog("tinySR Core ML prediction failed: %@", error.localizedDescription)
             }
             models[window] = nil
             return 0

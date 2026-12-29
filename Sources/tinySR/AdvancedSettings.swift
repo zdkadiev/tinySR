@@ -13,7 +13,7 @@ final class AdvancedSettings {
             self?.window?.close()
         }
         let window = NSWindow(contentViewController: NSHostingController(rootView: editor))
-        window.title = "TinySR Settings"
+        window.title = "tinySR Settings"
         window.isReleasedWhenClosed = false
         window.center()
         window.makeKeyAndOrderFront(nil)

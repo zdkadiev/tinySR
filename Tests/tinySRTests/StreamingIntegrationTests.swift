@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 import Foundation
 import Testing
-@testable import TinySR
+@testable import tinySR
 
 private let testModels = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".deps/models")
@@ -231,7 +231,7 @@ private final class RoutedInput: RecordingInput {
     let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
     let pcm = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1600))
     let channel = try #require(pcm.floatChannelData?[0])
-    let name = "TinySR.Routing.\(UUID().uuidString)"
+    let name = "tinySR.Routing.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: name))
     defer { defaults.removePersistentDomain(forName: name) }
     let board = NSPasteboard.withUniqueName()
@@ -339,7 +339,7 @@ private final class RoutedInput: RecordingInput {
 }
 
 @MainActor @Test func blockedDuringStartupNeverBuffersTheFirstTap() async throws {
-    let suite = "TinySR.Start.\(UUID().uuidString)"
+    let suite = "tinySR.Start.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let settings = Preferences(store: defaults)
@@ -415,7 +415,7 @@ private actor DeliveredPhrases {
     let url = try speechFile(voice: "Samantha", phrase: "Please open the project before lunch.")
     defer { try? FileManager.default.removeItem(at: url) }
     let samples = try SampleBuffer.read(url)
-    let suite = "TinySR.Copy.\(UUID().uuidString)"
+    let suite = "tinySR.Copy.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let settings = Preferences(store: defaults)

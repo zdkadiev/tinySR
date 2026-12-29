@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 import Testing
-@testable import TinySR
+@testable import tinySR
 
 @Test(arguments: [16_000.0, 22_050.0, 44_100.0, 48_000.0])
 func streamingConversionAndLateFrames(rate: Double) throws {
@@ -40,7 +40,7 @@ func streamingConversionAndLateFrames(rate: Double) throws {
 }
 
 @Test func missingPackageReturnsAnError() {
-    let recognizer = Recognizer(models: URL(fileURLWithPath: "/nonexistent/TinySR"))
+    let recognizer = Recognizer(models: URL(fileURLWithPath: "/nonexistent/tinySR"))
     #expect(throws: SpeechError.self) {
         try recognizer.transcribe([0], language: .english)
     }

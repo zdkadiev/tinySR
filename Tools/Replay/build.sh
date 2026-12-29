@@ -6,9 +6,9 @@ out=.build/replay
 mkdir -p "$out"
 git archive 1836aed Sources/TinySR | tar -xf - -C "$out"
 for version in baseline current; do
-    src=Sources/TinySR
+    src=Sources/tinySR
     variant=CURRENT
-    if [[ $version == baseline ]]; then src=$out/$src; variant=BASELINE; fi
+    if [[ $version == baseline ]]; then src=$out/Sources/TinySR; variant=BASELINE; fi
     files=()
     for file in "$src"/*.swift "$src"/Indicator/*.swift; do
         [[ $file == */Main.swift ]] || files+=("$file")

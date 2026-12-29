@@ -6,18 +6,18 @@ let library = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .appendingPathComponent(".deps/tinyasr/target/release").path
 
 let package = Package(
-    name: "TinySR",
+    name: "tinySR",
     platforms: [.macOS(.v14)],
     targets: [
         .systemLibrary(name: "CTinyASR"),
         .executableTarget(
-            name: "TinySR",
+            name: "tinySR",
             dependencies: ["CTinyASR"],
             linkerSettings: [.unsafeFlags(["-L", library])]
         ),
         .testTarget(
-            name: "TinySRTests",
-            dependencies: ["TinySR"],
+            name: "tinySRTests",
+            dependencies: ["tinySR"],
             linkerSettings: [.unsafeFlags(["-L", library])]
         )
     ]

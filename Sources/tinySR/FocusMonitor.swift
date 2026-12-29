@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 
-let focusChange = Notification.Name("TinySR.focusChanged")
+let focusChange = Notification.Name("tinySR.focusChanged")
 
 // AX delivers callbacks on its run loop, outside the actor that registered them.
 // The C entry point must not inherit AccessibilityWork's executor check.

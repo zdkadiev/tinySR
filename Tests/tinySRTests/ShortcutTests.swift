@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Testing
-@testable import TinySR
+@testable import tinySR
 
 @Test func holdRequiresMatchingEdges() {
     var gate = ShortcutGate()

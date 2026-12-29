@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Testing
-@testable import TinySR
+@testable import tinySR
 
 // AppKit has no public pressure-event factory. Exercise the local event
 // monitor without requiring a Force Touch trackpad on the test machine.
@@ -15,7 +15,7 @@ private final class ShortcutPressureEvent: NSEvent {
 
 @MainActor
 private func temporaryPreferences() -> (String, UserDefaults) {
-    let name = "TinySR.Tests.\(UUID().uuidString)"
+    let name = "tinySR.Tests.\(UUID().uuidString)"
     return (name, UserDefaults(suiteName: name)!)
 }
 

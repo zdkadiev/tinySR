@@ -1,8 +1,8 @@
-# TinySR GPU build
+# tinySR GPU build
 
-Run `make gpu` at the repository root on Apple silicon. The build needs the regular TinySR toolchain and `uv`. It creates an isolated Python 3.12 environment, converts the checksum-verified EN/RU/UK weights locally, compiles the model with Core ML and signs `dist/gpu/TinySR.app`. No Python runtime is bundled. The standard SwiftPM targets still use the original CPU library.
+Run `make gpu` at the repository root on Apple silicon. The build needs the regular tinySR toolchain and `uv`. It creates an isolated Python 3.12 environment, converts the checksum-verified EN/RU/UK weights locally, compiles the model with Core ML and signs `dist/gpu/tinySR.app`. No Python runtime is bundled. The standard SwiftPM targets still use the original CPU library.
 
-To install this specific build, quit TinySR and run `Tools/install.sh --coreml`. To switch back, quit and run `make install`. A changed ad hoc signature may require granting Accessibility and microphone permissions again.
+To install this specific build, quit tinySR and run `Tools/install.sh --coreml`. To switch back, quit and run `make install`. A changed ad hoc signature may require granting Accessibility and microphone permissions again.
 
 ## Recognition
 
@@ -16,7 +16,7 @@ To install this specific build, quit TinySR and run `Tools/install.sh --coreml`.
 
 ## Verification
 
-`make benchmark-gpu` rebuilds, runs the signed app smoke tests and replays four synthetic `say` clips with known languages through TinySR’s append-only live recognizer. Each process runs the same Rust library with or without the Core ML callback. A clip with more normalized word errors in GPU mode fails the comparison. The benchmark reports setup separately. It feeds 100 ms chunks without waiting and excludes capture, clipboard and target editor latency. The word comparison ignores case and punctuation. The clips cover two speaking rates in English and Russian. Use natural speech separately to evaluate real-world accuracy.
+`make benchmark-gpu` rebuilds, runs the signed app smoke tests and replays four synthetic `say` clips with known languages through tinySR’s append-only live recognizer. Each process runs the same Rust library with or without the Core ML callback. A clip with more normalized word errors in GPU mode fails the comparison. The benchmark reports setup separately. It feeds 100 ms chunks without waiting and excludes capture, clipboard and target editor latency. The word comparison ignores case and punctuation. The clips cover two speaking rates in English and Russian. Use natural speech separately to evaluate real-world accuracy.
 
 After that build, additional checks are available.
 

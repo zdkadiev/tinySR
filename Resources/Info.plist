@@ -2,18 +2,18 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>TinySR</string>
-    <key>CFBundleDisplayName</key><string>TinySR</string>
+    <key>CFBundleName</key><string>tinySR</string>
+    <key>CFBundleDisplayName</key><string>tinySR</string>
     <key>CFBundleIdentifier</key><string>local.tinysr.dictation</string>
-    <key>CFBundleExecutable</key><string>TinySR</string>
+    <key>CFBundleExecutable</key><string>tinySR</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>2</string>
     <key>CFBundleShortVersionString</key><string>1.1.0</string>
-    <key>CFBundleIconFile</key><string>TinySR.icns</string>
+    <key>CFBundleIconFile</key><string>tinySR.icns</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>TinySR records speech only when you use your shortcut. Audio stays in memory on this Mac.</string>
+    <string>tinySR records speech only when you use your shortcut. Audio stays in memory on this Mac.</string>
 </dict>
 </plist>

@@ -43,7 +43,17 @@ struct Profiles: Codable, Equatable, Sendable {
     }
 
     static var location: URL {
-        URL.applicationSupportDirectory.appending(path: "TinySR/Profiles.json")
+        location(in: URL.applicationSupportDirectory)
+    }
+
+    static func location(in root: URL) -> URL {
+        let current = root.appending(path: "tinySR/Profiles.json")
+        let previous = root.appending(path: "TinySR/Profiles.json")
+        // A case-sensitive volume can contain both names. Keep an existing
+        // profile file in place, preferring the current spelling if both exist.
+        if !FileManager.default.fileExists(atPath: current.path),
+           FileManager.default.fileExists(atPath: previous.path) { return previous }
+        return current
     }
 
     static func read(from url: URL = location) throws -> Self {

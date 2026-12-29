@@ -7,8 +7,8 @@ flags=(-parse-as-library -O -whole-module-optimization -swift-version 6 -I Sourc
        -L "$out/static/target/release" -import-objc-header Tools/CoreML/bridge.h
        -D TINYSR_COREML Tools/CoreML/GPU.swift)
 if [[ "${1:-}" == measure ]]; then
-    swiftc "${flags[@]}" Sources/TinySR/{Audio,Profiles,Recognition,LiveRecognition,SpeechAnalyzer,Indicator/SpeechLevels}.swift \
+    swiftc "${flags[@]}" Sources/tinySR/{Audio,Profiles,Recognition,LiveRecognition,SpeechAnalyzer,Indicator/SpeechLevels}.swift \
         Tools/CoreML/Measure.swift -o "$out/measure"
 else
-    swiftc "${flags[@]}" Sources/TinySR/*.swift Sources/TinySR/Indicator/*.swift -o "$out/TinySR"
+    swiftc "${flags[@]}" Sources/tinySR/*.swift Sources/tinySR/Indicator/*.swift -o "$out/tinySR"
 fi
