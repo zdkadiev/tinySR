@@ -284,6 +284,7 @@ private final class RoutedInput: RecordingInput {
         } else {
             #expect(left.changes.isEmpty && right.changes.isEmpty)
         }
+        Clipboard.copy("manual copy", to: board)
         var stops = 0
         let outcome = try await session.endCapture(using: board) { stops += 1 }
         #expect(stops == 1)
@@ -300,9 +301,8 @@ private final class RoutedInput: RecordingInput {
             #expect(left.view.string.contains("project") && !left.view.string.contains("weather"))
             #expect(left.changes.count == 1)
         } else {
-            #expect(outcome == .copied)
-            let pending = try #require(board.string(forType: .string))
-            #expect(pending.contains("project") && !pending.contains("weather"))
+            #expect(outcome == .unavailable)
+            #expect(board.string(forType: .string) == "manual copy")
             #expect(left.view.string == "A: ")
         }
         handle.finish()

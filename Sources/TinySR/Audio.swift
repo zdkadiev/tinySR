@@ -86,12 +86,13 @@ final class SampleBuffer: @unchecked Sendable {
     }
 
     /// Cut at a tap boundary. The converter, meter and recording limit span all fields.
-    func redirect(to next: AsyncStream<[Float]>.Continuation?) throws -> [Float] {
+    func redirect(to next: AsyncStream<[Float]>.Continuation?, paused: Bool = false) throws -> [Float] {
         try lock.withLock {
             guard !closed else { throw CancellationError() }
             if let failure { throw failure }
             stream?.finish()
             stream = next
+            bufferingPaused = paused
             defer { samples = [] }
             return samples
         }

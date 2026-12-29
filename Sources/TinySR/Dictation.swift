@@ -41,7 +41,15 @@ final class Dictation {
         let segment = Segment(destination: destination, clipboard: clipboard, timing: outputTiming)
         try Task.checkCancellation()
         current = segment
-        buffer = try await capture.start(id, stream: segment.stream)
+        // A tap can deliver its first block inside start(), before it returns.
+        if segment.blocked {
+            let discard = AsyncStream<[Float]>.makeStream(bufferingPolicy: .bufferingNewest(0))
+            discard.continuation.finish()
+            buffer = try await capture.start(id, stream: discard.continuation)
+            _ = try buffer?.redirect(to: nil, paused: true)
+        } else {
+            buffer = try await capture.start(id, stream: segment.stream)
+        }
         try Task.checkCancellation()
         if outputTiming == .onRelease { buffer?.pauseBuffering(segment.blocked) }
         segment.decode(using: recognizer, language: language)
@@ -68,7 +76,7 @@ final class Dictation {
         }
         // Cut the stream before any asynchronous caret reads in the new editor.
         let next = Segment(destination: destination, clipboard: false, timing: outputTiming)
-        guard let samples = try? buffer.redirect(to: next.stream) else { return }
+        guard let samples = try? buffer.redirect(to: next.stream, paused: next.blocked) else { return }
         old.detach()
         old.close(samples)
         old.writer?.endPasting()
@@ -88,8 +96,14 @@ final class Dictation {
         // A final Tab or app switch can precede its AX notification. Resolve the
         // destination at release, never after the final recognition pass.
         let releasePID = outputTiming == .onRelease && monitor != nil
-            ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
+            ? NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0 : nil
         stopMonitoring()
+        buffer?.pauseBuffering(true)
+        if let releasePID, let current {
+            let latest = await InsertionTarget(pid: releasePID)
+            current.destination = await latest.acceptsDictation ? latest : nil
+            _ = await current.prepareWriter()
+        }
         let audio = try await capture.finish(id)
         buffer = nil
         try Task.checkCancellation()
@@ -98,20 +112,16 @@ final class Dictation {
             await cancel()
             return nil
         }
-        current.close(audio.samples)
         if outputTiming == .onRelease {
-            if let releasePID {
-                let latest = await InsertionTarget(pid: releasePID)
-                current.destination = await latest.acceptsDictation ? latest : nil
-            }
             guard !current.blocked else {
                 current.job?.cancel()
+                current.close([])
                 return .focusChanged
             }
-            _ = await current.prepareWriter()
+            if current.writer == nil { _ = await current.prepareWriter() }
         }
+        current.close(audio.samples)
         var result: InsertionTarget.Outcome?
-        var residual: [String] = []
         var heardSpeech = false
         var failedEarlier = false
         // Never send a previous field's final pass to the new caret.
@@ -139,19 +149,14 @@ final class Dictation {
                 result = await writer.finish(transcript.text)
                 writer.endPasting(transcript: transcript.text)
             } else if let writer = segment.writer {
-                if let remainder = await writer.finishPrevious(transcript.text) {
-                    residual.append(remainder)
-                }
+                if await writer.finishPrevious(transcript.text) != nil { failedEarlier = true }
+            } else if segment === current, segment.clipboard {
+                result = Clipboard.copy(transcript.text, to: board) ? .copied : .unavailable
             } else {
-                residual.append(transcript.text)
+                failedEarlier = true
             }
         }
         try Task.checkCancellation()
-        if !residual.isEmpty {
-            // Let an outstanding Command-V consume its own staged text first.
-            if result == .pasted { try await Task.sleep(for: .milliseconds(400)) }
-            return Clipboard.copy(residual.joined(separator: "\n"), to: board) ? .copied : .unavailable
-        }
         if failedEarlier { return .unavailable }
         guard heardSpeech else { throw SpeechError.noSpeech }
         return result ?? .inserted
@@ -178,7 +183,7 @@ final class Dictation {
 @MainActor
 private final class Segment {
     var destination: (any CaretDestination)?
-    private let clipboard: Bool
+    let clipboard: Bool
     private(set) var writer: CaretWriter?
     let skipped: Bool
     var blocked: Bool { (destination == nil && !clipboard) || writer?.insertionStopped == true }

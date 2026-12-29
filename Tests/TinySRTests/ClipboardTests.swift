@@ -65,3 +65,31 @@ import Testing
         #expect(InsertionTarget.writeOutcome(result) == .unavailable)
     }
 }
+
+@MainActor @Test(arguments: [false, true])
+func overlappingPastesShareOneSnapshot(manual: Bool) {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    Clipboard.copy("original", to: board)
+    let coordinator = PasteCoordinator(board: board)
+    let first = PasteSequence(coordinator: coordinator)
+    #expect(first.stage("first"))
+    let second = PasteSequence(coordinator: coordinator)
+    #expect(second.stage("second"))
+    first.finish(transcript: nil)
+    #expect(board.string(forType: .string) == "second")
+    if manual { Clipboard.copy("mine", to: board) }
+    #expect(second.stage("last") == !manual)
+    second.finish(transcript: nil)
+    #expect(board.string(forType: .string) == (manual ? "mine" : "original"))
+}
+
+@MainActor @Test func concealedAndOversizedItemsAreNeverSnapshotted() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+    #expect(Clipboard.snapshotIfAllowed(board) == nil)
+    board.clearContents()
+    board.setData(Data(count: 4 * 1024 * 1024 + 1), forType: .rtf)
+    #expect(Clipboard.snapshotIfAllowed(board) == nil)
+}

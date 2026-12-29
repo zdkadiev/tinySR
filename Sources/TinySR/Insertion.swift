@@ -170,9 +170,10 @@ final class InsertionTarget: CaretDestination {
         }
     }
 
-    @MainActor private func stagePaste(_ text: String) -> Bool {
+    @MainActor private func stagePaste(_ text: String) async -> Bool {
+        await PasteCoordinator.shared.waitForPaste()
         guard !Task.isCancelled else { return false }
-        if clipboard == nil { clipboard = PasteSequence(board: .general) }
+        if clipboard == nil { clipboard = PasteSequence(coordinator: .shared) }
         return clipboard?.stage(text) == true
     }
 
@@ -210,41 +211,71 @@ final class InsertionTarget: CaretDestination {
     }
 }
 
-/// A stream has one pasteboard snapshot. Do not retain a chain of intermediate
-/// drafts, and do not overwrite a new copy the user made while speaking.
+/// A delayed finish may overlap another field or even another recording.
+/// All leases share the first snapshot until the last paste has settled.
 @MainActor
-final class PasteSequence {
+final class PasteCoordinator {
+    static let shared = PasteCoordinator(board: .general)
     private let board: NSPasteboard
-    private let original: [NSPasteboardItem]?
-    private var generation: Int
+    private var original: [NSPasteboardItem]?
+    private var generation = 0
+    private var leases = Set<UUID>()
+    private var staged = false
+    private var deadline = ContinuousClock.now
 
-    init(board: NSPasteboard) {
-        self.board = board
-        generation = board.changeCount
-        original = Clipboard.snapshotIfAllowed(board)
+    init(board: NSPasteboard) { self.board = board }
+
+    func begin() -> UUID {
+        if leases.isEmpty {
+            generation = board.changeCount
+            original = Clipboard.snapshotIfAllowed(board)
+        }
+        let id = UUID()
+        leases.insert(id)
+        return id
     }
 
-    func stage(_ text: String) -> Bool {
-        guard board.changeCount == generation else { return false }
+    func waitForPaste() async {
+        while deadline > .now && !Task.isCancelled {
+            try? await Task.sleep(until: deadline, clock: .continuous)
+        }
+        deadline = .now.advanced(by: .milliseconds(90))
+    }
+
+    func stage(_ text: String, for id: UUID) -> Bool {
+        guard leases.contains(id), board.changeCount == generation else { return false }
         let item = NSPasteboardItem()
         guard item.setString(text, forType: .string) else { return false }
         item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
         board.prepareForNewContents(with: .currentHostOnly)
+        staged = true
         let success = board.writeObjects([item])
         generation = board.changeCount
         return success
     }
 
-    func finish(transcript: String?) {
-        guard board.changeCount == generation else { return }
-        if let original {
-            Clipboard.restore(original, to: board, ifUnchangedSince: generation)
-        } else if let transcript {
-            Clipboard.copy(transcript, to: board)
-        } else {
-            board.clearContents()
-        }
+    func finish(_ id: UUID) {
+        guard leases.remove(id) != nil, leases.isEmpty else { return }
+        defer { original = nil; staged = false }
+        guard staged, board.changeCount == generation else { return }
+        Clipboard.restore(original ?? [], to: board, ifUnchangedSince: generation)
     }
+}
+
+@MainActor
+final class PasteSequence {
+    private let coordinator: PasteCoordinator
+    private let id: UUID
+
+    convenience init(board: NSPasteboard) { self.init(coordinator: PasteCoordinator(board: board)) }
+
+    init(coordinator: PasteCoordinator) {
+        self.coordinator = coordinator
+        id = coordinator.begin()
+    }
+
+    func stage(_ text: String) -> Bool { coordinator.stage(text, for: id) }
+    func finish(transcript: String?) { coordinator.finish(id) }
 }
 
 @MainActor
