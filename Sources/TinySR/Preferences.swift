@@ -18,6 +18,12 @@ final class Preferences {
         try updated.save(to: profilesURL)
         profiles = updated
     }
+    var undoShortcut: Shortcut? {
+        didSet {
+            if let undoShortcut { store.set(try? JSONEncoder().encode(undoShortcut), forKey: "undoShortcut") }
+            else { store.removeObject(forKey: "undoShortcut") }
+        }
+    }
     var shortcut: Shortcut {
         didSet { store.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut") }
     }
@@ -40,6 +46,7 @@ final class Preferences {
         self.profilesURL = profilesURL
         profiles = (try? Profiles.read(from: profilesURL)) ?? Profiles()
         self.store = store
+        undoShortcut = store.data(forKey: "undoShortcut").flatMap(Shortcut.restore)
         shortcut = store.data(forKey: "shortcut").flatMap(Shortcut.restore)
             ?? .initial
         mode = store.string(forKey: "mode").flatMap(PressMode.init(rawValue:)) ?? .toggle
@@ -76,6 +83,8 @@ final class SettingsPanel: NSViewController {
     private var inputMonitor: Any?
     private var pendingClick: PendingClick?
     private var panelError: String?
+    var onUndo: (() -> Void)?
+    private let undo = NSButton()
     var onCorrection: (() -> Void)?
     private let correction = NSButton()
     var onAdvanced: (() -> Void)?
@@ -208,7 +217,9 @@ final class SettingsPanel: NSViewController {
         button(quit, title: "Quit", action: #selector(quitApp))
         button(correction, title: "Remember correction…", action: #selector(remember))
         correction.isEnabled = false
-        row([correction, spacer()])
+        button(undo, title: "Undo last", action: #selector(undoLast))
+        undo.isEnabled = false
+        row([correction, spacer(), undo])
         let advanced = NSButton()
         button(advanced, title: "Advanced…", action: #selector(openAdvanced))
         row([advanced, spacer(), quit])
@@ -394,7 +405,11 @@ final class SettingsPanel: NSViewController {
         }
     }
 
-    func enableCorrection(_ enabled: Bool) { correction.isEnabled = enabled }
+    func enableCorrection(_ enabled: Bool) {
+        correction.isEnabled = enabled
+        undo.isEnabled = enabled
+    }
+    @objc private func undoLast() { onUndo?() }
     @objc private func remember() { onCorrection?() }
 
     @objc private func openAdvanced() { onAdvanced?() }

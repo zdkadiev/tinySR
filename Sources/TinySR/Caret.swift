@@ -256,3 +256,20 @@ extension CaretWriter {
         return await phrase.verified() ? phrase : nil
     }
 }
+
+extension InsertedPhrase {
+    @MainActor
+    func undo() async -> Bool {
+        let caret = NSRange(location: NSMaxRange(range), length: 0)
+        guard !Task.isCancelled, await verified(), await destination.focused,
+              await destination.selection == caret, await destination.select(range) else { return false }
+        if await destination.focused, await destination.selection == range,
+           let actual = await destination.text(in: range), actual.utf16.elementsEqual(text.utf16),
+           !Task.isCancelled {
+            let result = await destination.write("", replacing: range)
+            if result == .inserted || result == .pasted { return true }
+        }
+        if await destination.focused, await destination.selection == range { _ = await destination.select(caret) }
+        return false
+    }
+}

@@ -317,3 +317,25 @@ private func draft(_ text: String) -> LiveText {
     writer.enqueue(LiveText(committed: "late", visible: "late"))
     #expect(editor.view.string == "$ one two three four")
 }
+
+@MainActor @Test func undoChecksExactUTF16CaretAndField() async throws {
+    let editor = LocalEditor("A", at: 1)
+    let writer = await CaretWriter(editor)
+    #expect(await writer.finish("é🧑‍💻") == .inserted)
+    let phrase = try #require(await writer.receipt())
+    editor.focused = false
+    #expect(await !phrase.undo())
+    editor.focused = true
+    let caret = editor.view.selectedRange()
+    editor.view.setSelectedRange(NSRange(location: 0, length: 0))
+    #expect(await !phrase.undo())
+    editor.view.setSelectedRange(caret)
+    editor.view.string = "Ax🧑‍💻"
+    editor.view.setSelectedRange(caret)
+    #expect(await !phrase.undo())
+    editor.view.string = "Aé🧑‍💻"
+    editor.view.setSelectedRange(caret)
+    #expect(await phrase.undo())
+    #expect(editor.view.string == "A")
+    #expect(await !phrase.undo())
+}

@@ -132,7 +132,10 @@ final class GlobalShortcut {
         }
     }
 
-    private static let signature: OSType = 0x54595352 // TYSR
+    private let signature: OSType
+    init(undo: Bool = false) {
+        signature = undo ? 0x5459554E : 0x54595352
+    }
     private var handler: EventHandlerRef?
     private var registration: EventHotKeyRef?
     private var gestureTap: GestureTap?
@@ -201,7 +204,7 @@ final class GlobalShortcut {
 
     private func registerHotkey(_ code: UInt16, modifiers: UInt32) throws {
         if handler == nil { try installHandler() }
-        let identifier = EventHotKeyID(signature: Self.signature, id: generation)
+        let identifier = EventHotKeyID(signature: signature, id: generation)
         let result = RegisterEventHotKey(
             UInt32(code), modifiers, identifier, GetApplicationEventTarget(),
             OptionBits(kEventHotKeyExclusive), &registration
@@ -249,7 +252,7 @@ final class GlobalShortcut {
             let owner = Unmanaged<GlobalShortcut>.fromOpaque(context).takeUnretainedValue()
             let down = GetEventKind(event) == kEventHotKeyPressed
             return MainActor.assumeIsolated {
-                guard key.signature == GlobalShortcut.signature, key.id == owner.generation,
+                guard key.signature == owner.signature, key.id == owner.generation,
                       owner.registration != nil else { return OSStatus(eventNotHandledErr) }
                 owner.onEvent?(down)
                 return noErr

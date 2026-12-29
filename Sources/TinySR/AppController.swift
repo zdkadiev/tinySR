@@ -5,6 +5,8 @@ import AVFoundation
 final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let capture: AudioCapture
     private let settings: Preferences
+    private let undoShortcut = GlobalShortcut(undo: true)
+    private var undoing: Task<Void, Never>?
     private let shortcut: GlobalShortcut
     private let microphoneAccess: () -> AVAuthorizationStatus
     private let playCue: (RecordingCue) -> Void
@@ -44,6 +46,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
         popover.contentViewController = panel
+        undoShortcut.onEvent = { [weak self] down in if down { self?.undoLast() } }
+        panel.onUndo = { [weak self] in self?.undoLast() }
         panel.onCorrection = { [weak self] in
             guard let self, let lastPhrase else { return }
             popover.performClose(nil)
@@ -53,7 +57,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panel.onAdvanced = { [weak self] in
             guard let self else { return }
             popover.performClose(nil)
-            advanced.show(settings)
+            advanced.show(settings) { [weak self] key in try self?.bindUndo(key) }
         }
         panel.onRecordShortcut = { [weak self] in
             self?.awaitingAccessibility = false
@@ -68,9 +72,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                      NSWorkspace.sessionDidResignActiveNotification] {
             center.addObserver(self, selector: #selector(suspend), name: name, object: nil)
         }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(suspend),
+            name: Notification.Name("com.apple.screenIsLocked"), object: nil)
         SettingsPanel.requestAccessibility()
         do {
             try bind(settings.shortcut)
+            try bindUndo(settings.undoShortcut)
         } catch {
             panel.showError(error.localizedDescription)
             showPanel()
@@ -99,7 +106,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         suspend()
+        undoShortcut.invalidate()
         shortcut.invalidate()
+        DistributedNotificationCenter.default().removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
@@ -110,6 +119,32 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             panel.showError(nil)
         } catch {
             panel.showError(error.localizedDescription)
+        }
+    }
+
+    private func undoLast() {
+        guard recording == nil, processing == nil, let phrase = lastPhrase, undoing == nil else { return }
+        let fromMenu = popover.isShown
+        if fromMenu {
+            popover.performClose(nil)
+            NSApp.deactivate()
+        }
+        undoing = Task {
+            defer { undoing = nil }
+            if fromMenu { try? await Task.sleep(for: .milliseconds(150)) }
+            guard !Task.isCancelled else { return }
+            if await phrase.undo() { lastPhrase = nil }
+            else if !Task.isCancelled { indicator.show("Field or text changed", symbol: "text.cursor") }
+        }
+    }
+
+    private func bindUndo(_ key: Shortcut?) throws {
+        guard let key else { undoShortcut.unregister(); return }
+        guard key != settings.shortcut else { throw GlobalShortcut.Failure.occupied }
+        do { try undoShortcut.register(key) }
+        catch {
+            if let old = settings.undoShortcut { try? undoShortcut.register(old) }
+            throw error
         }
     }
 
@@ -158,7 +193,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func handle(down: Bool) {
         let action = gate.handle(down: down, mode: settings.mode, recording: recording != nil)
-        guard let action, processing == nil else { return }
+        guard let action, processing == nil, undoing == nil else { return }
         if popover.isShown {
             popover.performClose(nil)
             indicator.show("Focus a text field and try again", symbol: "text.cursor")
@@ -212,7 +247,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         indicator.ready()
                         if settings.dictationSounds { playCue(.start) }
                     } else {
-                        indicator.update(state.levels, insertionStopped: session.insertionStopped)
+                        let time = max(elapsed, Double(state.frames) / Double(Recognizer.sampleRate))
+                        let left = Double(SampleBuffer.limitSeconds) - time
+                        let warning = [30, 10].first { left <= Double($0) && left > Double($0 - 3) }
+                        indicator.update(state.levels, insertionStopped: session.insertionStopped, remaining: warning)
                     }
                     if elapsed >= Double(SampleBuffer.limitSeconds)
                         || state.frames >= Recognizer.sampleRate * SampleBuffer.limitSeconds {
@@ -223,13 +261,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                discard()
-                displayError(error)
+                if session.ready, error is SpeechError {
+                    finishRecording(interrupted: true)
+                } else {
+                    discard()
+                    displayError(error)
+                }
             }
         }
     }
 
-    private func finishRecording() {
+    private func finishRecording(interrupted: Bool = false) {
         guard let active = recording else { return }
         guard active.ready else {
             discard()
@@ -258,6 +300,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
                 try Task.checkCancellation()
                 lastPhrase = active.receipt
+                if interrupted, outcome == .inserted || outcome == .pasted || outcome == .copied {
+                    let action = outcome == .copied ? "Copied" : "Inserted"
+                    indicator.show("Microphone interrupted · " + action, symbol: "mic.slash", color: .systemOrange)
+                    return
+                }
                 switch outcome {
                 case .inserted, .pasted:
                     indicator.success(sound: false)
@@ -309,6 +356,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func suspend() {
+        undoing?.cancel()
         lastPhrase = nil
         discard()
         processing?.cancel()

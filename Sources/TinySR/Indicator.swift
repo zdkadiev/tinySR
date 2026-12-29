@@ -41,6 +41,7 @@ final class Indicator {
     var phase: DropletRenderer.Phase { renderer.phase }
     private var pending: Task<Void, Never>?
     private var interruption: NSView?
+    private var warningText: String?
     private var completionSound: NSSound?
     var environmentOverride: DropletEnvironment? { didSet { refresh() } }
 
@@ -95,17 +96,20 @@ final class Indicator {
         renderer.ready()
     }
 
-    func update(_ levels: SpeechLevels, insertionStopped: Bool = false) {
+    func update(_ levels: SpeechLevels, insertionStopped: Bool = false, remaining: Int? = nil) {
         renderer.update(levels)
-        guard insertionStopped else {
+        let message = insertionStopped ? "Insertion paused" : remaining.map { "\($0) seconds left" }
+        guard let message else {
             if interruption != nil {
                 clearInterruption()
                 panel.setAccessibilityLabel("Recording")
             }
             return
         }
-        guard phase.recording, interruption == nil else { return }
-        let warning = NoticeView.make("Insertion paused", symbol: "text.cursor", color: .systemOrange,
+        guard phase.recording, message != warningText else { return }
+        clearInterruption()
+        warningText = message
+        let warning = NoticeView.make(message, symbol: insertionStopped ? "text.cursor" : "clock", color: .systemOrange,
                                       maxWidth: DropletView.size.width)
         let gap: CGFloat = 4
         warning.setFrameOrigin(NSPoint(x: (DropletView.size.width - warning.frame.width) / 2,
@@ -115,13 +119,14 @@ final class Indicator {
         panel.setFrame(frame, display: true)
         surface.addSubview(warning)
         interruption = warning
-        panel.setAccessibilityLabel("Recording · Insertion paused")
+        panel.setAccessibilityLabel("Recording · " + message)
     }
 
     private func clearInterruption() {
         guard let interruption else { return }
         interruption.removeFromSuperview()
         self.interruption = nil
+        warningText = nil
         var frame = panel.frame
         frame.size = DropletView.size
         panel.setFrame(frame, display: false)

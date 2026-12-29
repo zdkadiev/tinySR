@@ -157,3 +157,15 @@ func meterSeparatesSpeechBandsAfterResampling(frequency: Double) throws {
     #expect(tail == Array(repeating: 0.75, count: 512))
     #expect(throws: CancellationError.self) { try buffer.redirect(to: nil) }
 }
+
+@Test func interruptedInputKeepsOnlyBlocksReceivedBeforeDeviceChange() throws {
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+    let source = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024))
+    source.frameLength = 1024
+    let recording = try SampleBuffer(format: format)
+    recording.receive(source)
+    recording.interrupt()
+    recording.receive(source)
+    #expect(recording.meter.failed)
+    #expect(try recording.finish(keepingValidAudio: true).count == 1024)
+}

@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import Foundation
 
 /// A tap can outlive stop(). The lock protects the converter and captured audio, and
@@ -98,12 +99,20 @@ final class SampleBuffer: @unchecked Sendable {
         }
     }
 
-    func finish() throws -> [Float] {
+    func interrupt() {
+        lock.withLock {
+            guard !closed else { return }
+            failure = .audioUnavailable
+            stream?.finish()
+        }
+    }
+
+    func finish(keepingValidAudio: Bool = false) throws -> [Float] {
         try lock.withLock {
             closed = true
             stream?.finish()
             defer { samples = [] }
-            if let failure { throw failure }
+            if let failure, !keepingValidAudio || framesCaptured == 0 { throw failure }
             return samples
         }
     }
@@ -181,21 +190,54 @@ private final class Microphone: RecordingInput {
     private let engine = AVAudioEngine()
     let buffer: SampleBuffer
     private var active = false
+    private var configuration: NSObjectProtocol?
+    private var inputListener: AudioObjectPropertyListenerBlock?
+    private var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    private let system = AudioObjectID(kAudioObjectSystemObject)
 
     init(stream: AsyncStream<[Float]>.Continuation?) throws {
         guard AVCaptureDevice.default(for: .audio) != nil else { throw SpeechError.audioUnavailable }
         let input = engine.inputNode
+        // Bind the input unit to this device. A default-device change must
+        // close the original stream before the engine can follow a fallback.
+        var device = AudioDeviceID()
+        var size = UInt32(MemoryLayout.size(ofValue: device))
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &device) == noErr,
+              device != kAudioObjectUnknown, let unit = input.audioUnit,
+              AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global,
+                                   0, &device, size) == noErr else { throw SpeechError.audioUnavailable }
         let format = input.outputFormat(forBus: 0)
         guard input.inputFormat(forBus: 0).sampleRate > 0 else { throw SpeechError.audioUnavailable }
         buffer = try SampleBuffer(format: format, stream: stream)
+        let listener: AudioObjectPropertyListenerBlock = { [buffer] _, _ in buffer.interrupt() }
+        guard AudioObjectAddPropertyListenerBlock(system, &address, nil, listener) == noErr else {
+            throw SpeechError.audioUnavailable
+        }
+        inputListener = listener
+        var current = AudioDeviceID()
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &current) == noErr, current == device else {
+            removeObservers()
+            throw SpeechError.audioUnavailable
+        }
+        configuration = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+            object: engine, queue: nil) { [buffer] _ in buffer.interrupt() }
         input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tap(buffer))
         do {
             try engine.start()
             active = true
         } catch {
+            removeObservers()
             input.removeTap(onBus: 0)
             throw error
         }
+    }
+
+    private func removeObservers() {
+        if let configuration { NotificationCenter.default.removeObserver(configuration) }
+        configuration = nil
+        if let inputListener { AudioObjectRemovePropertyListenerBlock(system, &address, nil, inputListener) }
+        inputListener = nil
     }
 
     // Core Audio invokes this closure on an audio thread.
@@ -205,11 +247,12 @@ private final class Microphone: RecordingInput {
 
     func stop() throws -> [Float] {
         if active {
+            removeObservers()
             engine.stop()
             engine.inputNode.removeTap(onBus: 0)
             active = false
         }
-        return try buffer.finish()
+        return try buffer.finish(keepingValidAudio: true)
     }
 
     var running: Bool { engine.isRunning }

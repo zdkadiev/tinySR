@@ -4,12 +4,12 @@ import SwiftUI
 final class AdvancedSettings {
     private var window: NSWindow?
 
-    func show(_ settings: Preferences) {
+    func show(_ settings: Preferences, bindUndo: @escaping (Shortcut?) throws -> Void) {
         if let window, window.isVisible {
             window.makeKeyAndOrderFront(nil)
             return
         }
-        let window = NSWindow(contentViewController: NSHostingController(rootView: ProfileEditor(settings: settings)))
+        let window = NSWindow(contentViewController: NSHostingController(rootView: ProfileEditor(settings: settings, bindUndo: bindUndo)))
         window.title = "TinySR Settings"
         window.isReleasedWhenClosed = false
         window.center()
@@ -20,13 +20,18 @@ final class AdvancedSettings {
 
 private struct ProfileEditor: View {
     let settings: Preferences
+    let bindUndo: (Shortcut?) throws -> Void
+    @State private var undo: Shortcut?
+    @State private var monitor: Any?
     @State private var profiles: Profiles
     @State private var bundle = ""
     @State private var newBundle = ""
     @State private var error = ""
     @Environment(\.dismiss) private var dismiss
 
-    init(settings: Preferences) {
+    init(settings: Preferences, bindUndo: @escaping (Shortcut?) throws -> Void) {
+        self.bindUndo = bindUndo
+        _undo = State(initialValue: settings.undoShortcut)
         self.settings = settings
         _profiles = State(initialValue: settings.profiles)
     }
@@ -75,6 +80,22 @@ private struct ProfileEditor: View {
                 weight("Russian", profile.russianWeight, profiles.defaults.russianWeight ?? 1.3)
                 weight("English", profile.englishWeight, profiles.defaults.englishWeight ?? 0.5)
             }
+            HStack {
+                Text("Undo last dictation")
+                Button(monitor == nil ? undo?.display ?? "Set shortcut…" : "Press shortcut…") {
+                    stopCapture()
+                    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                        if event.keyCode == 53 { stopCapture(); return nil }
+                        if let key = Shortcut.recorded(code: event.keyCode, flags: event.modifierFlags,
+                                                       characters: event.charactersIgnoringModifiers) {
+                            undo = key
+                            stopCapture()
+                        }
+                        return nil
+                    }
+                }
+                Button("Clear") { stopCapture(); undo = nil }
+            }.onDisappear { stopCapture() }
             Divider()
             Text("Dictionary").font(.headline)
             Text("Application entries take priority over defaults. Changes apply to the next recording.")
@@ -99,12 +120,20 @@ private struct ProfileEditor: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
                     do {
-                        try settings.save(profiles)
+                        try bindUndo(undo)
+                        do { try settings.save(profiles) }
+                        catch { try? bindUndo(settings.undoShortcut); throw error }
+                        settings.undoShortcut = undo
                         dismiss()
                     } catch { self.error = error.localizedDescription }
                 }.keyboardShortcut(.defaultAction)
             }
-        }.padding(20).frame(width: 590, height: 510)
+        }.padding(20).frame(width: 590, height: 555)
+    }
+
+    private func stopCapture() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
     }
 
     private func weight(_ label: String, _ value: Binding<Float?>, _ fallback: Float) -> some View {
