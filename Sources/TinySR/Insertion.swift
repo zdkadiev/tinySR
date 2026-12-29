@@ -17,7 +17,7 @@ final class InsertionTarget: CaretDestination {
 
     nonisolated private let pid: pid_t
     nonisolated let bundleID: String?
-    private let isRex: Bool
+    private let terminal: Bool
     private let window: AXUIElement?
     private let field: AXUIElement?
     nonisolated let trusted: Bool
@@ -27,7 +27,8 @@ final class InsertionTarget: CaretDestination {
     init(pid: pid_t) {
         self.pid = pid
         bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-        isRex = bundleID == "com.superlogical.rex"
+        terminal = ["com.superlogical.rex", "com.apple.Terminal", "com.googlecode.iterm2",
+                    "com.mitchellh.ghostty"].contains(bundleID ?? "")
         trusted = AXIsProcessTrusted()
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.15)
@@ -70,7 +71,7 @@ final class InsertionTarget: CaretDestination {
         guard trusted, !isSecure, isFrontmost, let field else { return false }
         let role = Self.attribute(field, kAXRoleAttribute) as? String
         if role == kAXTextFieldRole || role == kAXTextAreaRole || role == kAXComboBoxRole { return true }
-        return isRex || selection != nil || writable(kAXSelectedTextAttribute)
+        return terminal || selection != nil || writable(kAXSelectedTextAttribute)
     }
 
     var focused: Bool {
@@ -98,7 +99,7 @@ final class InsertionTarget: CaretDestination {
     // Rex also has ordinary editable controls, such as its search field.
     // Only the paste-only terminal uses screen-relative offsets.
     private(set) lazy var usesScreenCoordinates: Bool = {
-        guard isRex, let field else { return false }
+        guard terminal, let field else { return false }
         let role = Self.attribute(field, kAXRoleAttribute) as? String
         return role != kAXTextFieldRole && role != kAXComboBoxRole && !writable(kAXSelectedTextAttribute)
     }()
@@ -143,12 +144,12 @@ final class InsertionTarget: CaretDestination {
             // Only a positively verified selection can be removed. Never backspace
             // by a guessed number of characters in a terminal.
             guard let expected, expected.length > 0 else { return .unavailable }
-            return send(key: kVK_Delete, modifiers: [], expected: expected)
+            return await send(key: kVK_Delete, modifiers: [], expected: expected)
         }
 
         // Terminals and some web editors implement Paste but not AXSelectedText.
         guard await stagePaste(text) else { return .unavailable }
-        return send(key: kVK_ANSI_V, modifiers: .maskCommand, expected: expected)
+        return await send(key: kVK_ANSI_V, modifiers: .maskCommand, expected: expected)
     }
 
     /// Only address the retained element directly. An unfocused terminal or web
@@ -186,16 +187,20 @@ final class InsertionTarget: CaretDestination {
         let destination: CaretWriter
         if let writer { destination = writer } else { destination = await CaretWriter(self) }
         let result = await destination.finish(text)
-        endPasting(transcript: text)
+        endPasting()
         return result
     }
 
-    private func send(key: Int, modifiers: CGEventFlags, expected: NSRange?) -> Outcome {
+    private func send(key: Int, modifiers: CGEventFlags, expected: NSRange?) async -> Outcome {
         guard let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false)
         else { return .unavailable }
         guard focused, matchesSelection(selection, expected: expected, screenCoordinates: usesScreenCoordinates), !Task.isCancelled, isFrontmost, !IsSecureEventInputEnabled() else { return .focusChanged }
+        if key == kVK_ANSI_V {
+            guard await clipboard?.ownsCurrentPaste == true, isFrontmost, !Task.isCancelled,
+                  !IsSecureEventInputEnabled() else { return .unavailable }
+        }
         down.flags = modifiers
         up.flags = modifiers
         down.postToPid(pid)
@@ -203,12 +208,12 @@ final class InsertionTarget: CaretDestination {
         return .pasted
     }
 
-    @MainActor func endPasting(transcript: String?) {
+    @MainActor func endPasting() {
         guard let clipboard else { return }
         self.clipboard = nil
         Task {
             try? await Task.sleep(for: .milliseconds(350))
-            clipboard.finish(transcript: transcript)
+            clipboard.finish()
         }
     }
 }
@@ -222,7 +227,8 @@ final class PasteCoordinator {
     private var original: [NSPasteboardItem]?
     private var generation = 0
     private var leases = Set<UUID>()
-    private var staged = false
+    private var lastWriter: UUID?
+    private var protectedContents = false
     private var deadline = ContinuousClock.now
 
     init(board: NSPasteboard) { self.board = board }
@@ -231,6 +237,7 @@ final class PasteCoordinator {
         if leases.isEmpty {
             generation = board.changeCount
             original = Clipboard.snapshotIfAllowed(board)
+            protectedContents = original == nil && Clipboard.readAllowed(board)
         }
         let id = UUID()
         leases.insert(id)
@@ -244,13 +251,17 @@ final class PasteCoordinator {
         deadline = .now.advanced(by: .milliseconds(90))
     }
 
+    func ownsPaste(_ id: UUID) -> Bool {
+        lastWriter == id && leases.contains(id) && board.changeCount == generation
+    }
+
     func stage(_ text: String, for id: UUID) -> Bool {
-        guard leases.contains(id), board.changeCount == generation else { return false }
+        guard !protectedContents, leases.contains(id), board.changeCount == generation else { return false }
         let item = NSPasteboardItem()
         guard item.setString(text, forType: .string) else { return false }
         item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
         board.prepareForNewContents(with: .currentHostOnly)
-        staged = true
+        lastWriter = id
         let success = board.writeObjects([item])
         generation = board.changeCount
         return success
@@ -258,8 +269,8 @@ final class PasteCoordinator {
 
     func finish(_ id: UUID) {
         guard leases.remove(id) != nil, leases.isEmpty else { return }
-        defer { original = nil; staged = false }
-        guard staged, board.changeCount == generation else { return }
+        defer { original = nil; lastWriter = nil }
+        guard lastWriter != nil, board.changeCount == generation else { return }
         Clipboard.restore(original ?? [], to: board, ifUnchangedSince: generation)
     }
 }
@@ -277,7 +288,8 @@ final class PasteSequence {
     }
 
     func stage(_ text: String) -> Bool { coordinator.stage(text, for: id) }
-    func finish(transcript: String?) { coordinator.finish(id) }
+    var ownsCurrentPaste: Bool { coordinator.ownsPaste(id) }
+    func finish() { coordinator.finish(id) }
 }
 
 @MainActor
@@ -288,9 +300,14 @@ enum Clipboard {
         return board.setString(text, forType: .string)
     }
 
+    static func readAllowed(_ board: NSPasteboard) -> Bool {
+        if #available(macOS 15.4, *) { return board.accessBehavior == .alwaysAllow }
+        return true
+    }
+
     static func snapshotIfAllowed(_ board: NSPasteboard) -> [NSPasteboardItem]? {
         // Avoid surprising the user with a clipboard-read prompt for dictation.
-        if #available(macOS 15.4, *), board.accessBehavior != .alwaysAllow { return nil }
+        guard readAllowed(board) else { return nil }
         let original = board.changeCount
         let excluded = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"]
         var snapshot = [NSPasteboardItem]()

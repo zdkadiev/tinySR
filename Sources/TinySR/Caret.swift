@@ -33,13 +33,13 @@ protocol CaretDestination: AnyObject, Sendable {
     func select(_ range: NSRange) async -> Bool
     func write(_ text: String, replacing selection: NSRange?) async -> InsertionTarget.Outcome
     func appendWithoutFocus(_ text: String, at caret: NSRange) async -> Bool
-    @MainActor func endPasting(transcript: String?)
+    @MainActor func endPasting()
 }
 
 extension CaretDestination {
     var bundleID: String? { nil }
     var usesScreenCoordinates: Bool { false }
-    @MainActor func endPasting(transcript: String?) {}
+    @MainActor func endPasting() {}
 
     /// The empty cursor of a terminal can move when the screen reflows.
     /// A nonempty selection must always be checked exactly.
@@ -95,8 +95,8 @@ final class CaretWriter {
         return accepting && !editing && expectedSelection == expected && actual != expected
     }
 
-    func endPasting(transcript: String? = nil) {
-        destination.endPasting(transcript: transcript)
+    func endPasting() {
+        destination.endPasting()
     }
 
     func preview(_ update: LiveText) async {

@@ -163,6 +163,7 @@ final class Dictation {
                     try await job.value
                 } onCancel: { job.cancel() }
             } catch SpeechError.noSpeech {
+                await segment.writer?.settle()
                 segment.writer?.endPasting()
                 if segment.writer?.sealed == true {
                     heardSpeech = true
@@ -181,7 +182,7 @@ final class Dictation {
             heardSpeech = true
             if segment === current, let writer = segment.writer {
                 result = await writer.finish(transcript.text)
-                writer.endPasting(transcript: transcript.text)
+                writer.endPasting()
                 receipt = await writer.receipt()
             } else if let writer = segment.writer {
                 if await writer.finishPrevious(transcript.text) != nil { failedEarlier = true }

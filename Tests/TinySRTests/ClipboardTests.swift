@@ -41,7 +41,7 @@ import Testing
     #expect(paste.stage("project."))
     #expect(board.string(forType: .string) == "project.")
     #expect(board.types?.contains(.init("org.nspasteboard.TransientType")) == true)
-    paste.finish(transcript: "Open the project.")
+    paste.finish()
     #expect(board.string(forType: .string) == "before live typing")
 }
 
@@ -53,7 +53,7 @@ import Testing
     #expect(paste.stage("part"))
     Clipboard.copy("manual copy", to: board)
     #expect(!paste.stage("next"))
-    paste.finish(transcript: "part next")
+    paste.finish()
     #expect(board.string(forType: .string) == "manual copy")
 }
 
@@ -76,11 +76,13 @@ func overlappingPastesShareOneSnapshot(manual: Bool) {
     #expect(first.stage("first"))
     let second = PasteSequence(coordinator: coordinator)
     #expect(second.stage("second"))
-    first.finish(transcript: nil)
+    #expect(!first.ownsCurrentPaste)
+    #expect(second.ownsCurrentPaste)
+    first.finish()
     #expect(board.string(forType: .string) == "second")
     if manual { Clipboard.copy("mine", to: board) }
     #expect(second.stage("last") == !manual)
-    second.finish(transcript: nil)
+    second.finish()
     #expect(board.string(forType: .string) == (manual ? "mine" : "original"))
 }
 
@@ -89,6 +91,10 @@ func overlappingPastesShareOneSnapshot(manual: Bool) {
     defer { board.releaseGlobally() }
     board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
     #expect(Clipboard.snapshotIfAllowed(board) == nil)
+    let protected = PasteSequence(board: board)
+    #expect(!protected.stage("never"))
+    protected.finish()
+    #expect(board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true)
     board.clearContents()
     board.setData(Data(count: 4 * 1024 * 1024 + 1), forType: .rtf)
     #expect(Clipboard.snapshotIfAllowed(board) == nil)
