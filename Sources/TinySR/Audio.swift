@@ -8,7 +8,7 @@ final class SampleBuffer: @unchecked Sendable {
     private static let limit = Recognizer.sampleRate * limitSeconds
     private let lock = NSLock()
     private let converter: AVAudioConverter
-    private let stream: AsyncStream<[Float]>.Continuation?
+    private var stream: AsyncStream<[Float]>.Continuation?
     private var framesCaptured = 0
     private var samples = [Float]()
     private var pendingInput: AVAudioPCMBuffer?
@@ -79,6 +79,18 @@ final class SampleBuffer: @unchecked Sendable {
         lock.withLock { (levels, framesCaptured, failure != nil) }
     }
 
+    /// Cut at a tap boundary. The converter, meter and recording limit span all fields.
+    func redirect(to next: AsyncStream<[Float]>.Continuation?) throws -> [Float] {
+        try lock.withLock {
+            guard !closed else { throw CancellationError() }
+            if let failure { throw failure }
+            stream?.finish()
+            stream = next
+            defer { samples = [] }
+            return samples
+        }
+    }
+
     func finish() throws -> [Float] {
         try lock.withLock {
             closed = true
@@ -124,15 +136,18 @@ actor AudioCapture {
         self.open = open
     }
 
-    func start(_ id: UUID, stream: AsyncStream<[Float]>.Continuation? = nil) throws {
+    @discardableResult
+    func start(_ id: UUID, stream: AsyncStream<[Float]>.Continuation? = nil) throws -> SampleBuffer {
         try Task.checkCancellation()
         if let active { _ = try? stop(active.id) }
         try Task.checkCancellation()
-        active = (id, try open(stream))
+        let input = try open(stream)
+        active = (id, input)
         if Task.isCancelled {
             _ = try? stop(id)
             throw CancellationError()
         }
+        return input.buffer
     }
 
     func status(_ id: UUID) throws -> (levels: SpeechLevels, frames: Int) {

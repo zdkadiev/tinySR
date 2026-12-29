@@ -1,6 +1,6 @@
-import Foundation
+import AppKit
 
-/// One shortcut gesture owns one microphone, one focus anchor and at most one decoder.
+/// One microphone per gesture. Each field owns a separate audio stream and caret.
 @MainActor
 final class Dictation {
     let id = UUID()
@@ -8,86 +8,213 @@ final class Dictation {
     private let recognizer: Recognizer
     private let language: Language
     private let outputTiming: OutputTiming
-    private var target: InsertionTarget?
-    private var writer: CaretWriter?
-    private var finalAudio: AsyncStream<[Float]>.Continuation?
-    private var job: Task<Transcript, Error>?
+    private var buffer: SampleBuffer?
+    private var current: Segment?
+    private var previous: [Segment] = []
+    private var monitor: FocusMonitor?
+    private var stopped = false
     var ready = false
 
-    init(capture: AudioCapture, settings: Preferences) {
+    init(capture: AudioCapture, settings: Preferences,
+         recognizer: Recognizer = Recognizer(models: Bundle.main.resourceURL!.appendingPathComponent("Models"))) {
         self.capture = capture
-        recognizer = Recognizer(models: Bundle.main.resourceURL!.appendingPathComponent("Models"))
+        self.recognizer = recognizer
         language = settings.language
         outputTiming = settings.output
     }
 
     func start(for target: InsertionTarget) async throws {
-        self.target = target
-        if target.trusted { writer = await CaretWriter(target) }
+        let accepts = await target.acceptsDictation
+        try await begin(at: accepts ? target : nil, clipboard: !target.trusted)
+        guard target.trusted else { return }
+        monitor = FocusMonitor(initial: target) { [weak self] next, changed in
+            guard let self else { return }
+            if !changed, await current?.writer?.caretMoved() != true { return }
+            let accepts = await next.acceptsDictation
+            guard !Task.isCancelled else { return }
+            move(to: accepts ? next : nil)
+        }
+        monitor?.refresh()
+    }
+
+    func begin(at destination: (any CaretDestination)?, clipboard: Bool = false) async throws {
+        let segment = Segment(destination: destination, clipboard: clipboard, timing: outputTiming)
         try Task.checkCancellation()
-        if outputTiming == .live, let writer, writer.canStream {
-            let (input, output) = AsyncStream<[Float]>.makeStream()
-            try await capture.start(id, stream: output)
-            try Task.checkCancellation()
-            let revise = writer.canRevise
-            job = Task.detached(priority: .userInitiated) { [recognizer, language] in
-                try await recognizer.listen(to: input, language: language, reviseOnRelease: revise) { text in
-                    await writer.preview(text)
-                }
-            }
+        current = segment
+        buffer = try await capture.start(id, stream: segment.stream)
+        try Task.checkCancellation()
+        segment.decode(using: recognizer, language: language)
+    }
+
+    var insertionStopped: Bool { current?.blocked == true }
+
+    func checkFocus() { monitor?.poll() }
+
+    func appActivated() {
+        if stopped {
+            current?.detach()
         } else {
-            try await capture.start(id)
-            try Task.checkCancellation()
-            // Only the finished buffer crosses this channel. Load the model
-            // on its owning task while the microphone records.
-            let (input, output) = AsyncStream<[Float]>.makeStream()
-            finalAudio = output
-            job = Task.detached(priority: .userInitiated) { [recognizer, language] in
-                try await recognizer.transcribeOnStop(input, language: language)
-            }
+            monitor?.refresh()
         }
     }
 
-    var insertionStopped: Bool { writer?.insertionStopped == true }
-
-    func appActivated() {
-        if let target, !target.isFrontmost { writer?.detach() }
+    func move(to destination: (any CaretDestination)?) {
+        guard !stopped, let buffer, let old = current else { return }
+        // Cut the stream before any asynchronous caret reads in the new editor.
+        let next = Segment(destination: destination, clipboard: false, timing: outputTiming)
+        guard let samples = try? buffer.redirect(to: next.stream) else { return }
+        old.detach()
+        old.close(samples)
+        old.writer?.endPasting()
+        if !old.skipped { previous.append(old) }
+        current = next
+        next.decode(using: recognizer, language: language)
     }
 
-    func endCapture(onStopped: () -> Void) async throws -> Transcript? {
-        writer?.stopPreviews()
+    private func stopMonitoring() {
+        stopped = true
+        monitor?.stop()
+        monitor = nil
+        current?.stopPreviews()
+    }
+
+    func endCapture(using board: NSPasteboard = .general, onStopped: () -> Void) async throws -> InsertionTarget.Outcome? {
+        stopMonitoring()
         let audio = try await capture.finish(id)
+        buffer = nil
         try Task.checkCancellation()
         onStopped()
-        guard audio.frames >= Recognizer.sampleRate / 5 else {
+        guard audio.frames >= Recognizer.sampleRate / 5, let current else {
             await cancel()
             return nil
         }
-        guard let decoder = job else { throw CancellationError() }
-        finalAudio?.yield(audio.samples)
-        finalAudio?.finish()
-        finalAudio = nil
-        return try await withTaskCancellationHandler {
-            try await decoder.value
-        } onCancel: { decoder.cancel() }
-    }
-
-    func deliver(_ text: String) async -> InsertionTarget.Outcome {
-        guard let target else { return .unavailable }
-        return await target.deliver(text, through: writer)
+        current.close(audio.samples)
+        var result: InsertionTarget.Outcome?
+        var residual: [String] = []
+        var heardSpeech = false
+        var failedEarlier = false
+        // Never send a previous field's final pass to the new caret.
+        for segment in [current] + previous where !segment.skipped {
+            try Task.checkCancellation()
+            guard let job = segment.job else { continue }
+            let transcript: Transcript
+            do {
+                transcript = try await withTaskCancellationHandler {
+                    try await job.value
+                } onCancel: { job.cancel() }
+            } catch SpeechError.noSpeech {
+                segment.writer?.endPasting()
+                if segment.writer?.hasWritten == true { heardSpeech = true }
+                continue
+            } catch where segment !== current {
+                // A failed segment must not discard text already delivered elsewhere.
+                try Task.checkCancellation()
+                failedEarlier = true
+                continue
+            }
+            try Task.checkCancellation()
+            heardSpeech = true
+            if segment === current, let writer = segment.writer {
+                result = await writer.finish(transcript.text)
+                writer.endPasting(transcript: transcript.text)
+            } else if let writer = segment.writer {
+                if let remainder = await writer.finishPrevious(transcript.text) {
+                    residual.append(remainder)
+                }
+            } else {
+                residual.append(transcript.text)
+            }
+        }
+        try Task.checkCancellation()
+        if !residual.isEmpty {
+            // Let an outstanding Command-V consume its own staged text first.
+            if result == .pasted { try await Task.sleep(for: .milliseconds(400)) }
+            return Clipboard.copy(residual.joined(separator: "\n"), to: board) ? .copied : .unavailable
+        }
+        if failedEarlier { return .unavailable }
+        guard heardSpeech else { throw SpeechError.noSpeech }
+        return result ?? .inserted
     }
 
     @discardableResult
     func cancel() async -> Bool {
-        job?.cancel()
-        finalAudio?.finish()
-        finalAudio = nil
-        writer?.stopPreviews()
+        stopMonitoring()
+        let segments = previous + [current].compactMap { $0 }
+        for segment in segments {
+            segment.job?.cancel()
+            segment.close([])
+        }
         _ = try? await capture.stop(id)
+        buffer = nil
         // Let an in-flight AX edit complete before deciding what can be removed.
-        _ = await job?.result
-        let removed = await writer?.cancel() ?? true
-        target?.endPasting(transcript: nil)
-        return removed
+        for segment in segments { _ = await segment.job?.result }
+        let removed = await current?.writer?.cancel() ?? true
+        current?.writer?.endPasting()
+        return removed && !previous.contains { $0.writer?.hasWritten == true }
+    }
+}
+
+@MainActor
+private final class Segment {
+    private let destination: (any CaretDestination)?
+    private(set) var writer: CaretWriter?
+    let skipped: Bool
+    var blocked: Bool { skipped || writer?.insertionStopped == true }
+    let stream: AsyncStream<[Float]>.Continuation?
+    private let input: AsyncStream<[Float]>
+    private let output: AsyncStream<[Float]>.Continuation
+    private(set) var job: Task<Transcript, Error>?
+    private var detached = false
+    private var previewing = true
+
+    init(destination: (any CaretDestination)?, clipboard: Bool, timing: OutputTiming) {
+        self.destination = destination
+        skipped = destination == nil && !clipboard
+        let channel = AsyncStream<[Float]>.makeStream()
+        input = channel.stream
+        output = channel.continuation
+        stream = skipped || (timing == .live && destination != nil) ? output : nil
+        if skipped { output.finish() }
+    }
+
+    private func prepareWriter() async -> CaretWriter? {
+        guard let destination else { return nil }
+        let writer = await CaretWriter(destination)
+        self.writer = writer
+        if detached { writer.detach() }
+        if !previewing { writer.stopPreviews() }
+        return writer
+    }
+
+    func decode(using recognizer: Recognizer, language: Language) {
+        guard !skipped else { return }
+        let live = stream != nil
+        job = Task.detached(priority: .userInitiated) { [self, input] in
+            try Task.checkCancellation()
+            let writer = await prepareWriter()
+            try Task.checkCancellation()
+            if live, let writer {
+                let revise = await !writer.canStream || writer.canRevise
+                return try await recognizer.listen(to: input, language: language, reviseOnRelease: revise) { text in
+                    await writer.preview(text)
+                }
+            }
+            return try await recognizer.transcribeOnStop(input, language: language)
+        }
+    }
+
+    func detach() {
+        detached = true
+        writer?.detach()
+    }
+
+    func stopPreviews() {
+        previewing = false
+        writer?.stopPreviews()
+    }
+
+    func close(_ samples: [Float]) {
+        if stream == nil { output.yield(samples) }
+        output.finish()
     }
 }

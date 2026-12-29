@@ -21,6 +21,6 @@ The first build downloads the speech models. Dictation runs on your Mac without 
 2. Place the cursor in an editor. Press **⌥ Space** and start speaking when Earth appears beside the sun.
 3. Press **⌥ Space** again to finish. Click the menu bar dot to change the shortcut, language or recording mode.
 
-**Auto** detects English or Russian for each recording. Choose **Live** to see words as you speak or **On Release** to insert the full transcript when you finish.
+**Auto** detects English or Russian. Choose **Live** to see words as you speak or **On Release** to insert text when you finish. Switch fields or apps while recording to dictate the next phrase there.
 
 [User guide](Docs/Guide.md) · [Core ML build](Tools/CoreML/README.md) · [Third-party notices](Resources/Notices.txt)

@@ -129,3 +129,31 @@ func meterSeparatesSpeechBandsAfterResampling(frequency: Double) throws {
     for await chunk in stream { delivered += chunk.count }
     #expect(delivered == 512 && capture.meter.frames == delivered)
 }
+
+@Test func switchingFieldsSplitsAudioWithoutRestartingOrResettingTheLimit() async throws {
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+    let input = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
+    input.frameLength = 512
+    let channel = try #require(input.floatChannelData?[0])
+    let (a, first) = AsyncStream<[Float]>.makeStream()
+    let (b, last) = AsyncStream<[Float]>.makeStream()
+    let buffer = try SampleBuffer(format: format, stream: first)
+    func feed(_ level: Float) {
+        for i in 0..<512 { channel[i] = level }
+        buffer.receive(input)
+    }
+    feed(0.25)
+    #expect(try buffer.redirect(to: nil).isEmpty)
+    feed(0.5)
+    let middle = try buffer.redirect(to: last)
+    feed(0.75)
+    #expect(try buffer.finish().isEmpty)
+    #expect(buffer.meter.frames == 1536)
+    var head: [Float] = [], tail: [Float] = []
+    for await chunk in a { head += chunk }
+    for await chunk in b { tail += chunk }
+    #expect(head == Array(repeating: 0.25, count: 512))
+    #expect(middle == Array(repeating: 0.5, count: 512))
+    #expect(tail == Array(repeating: 0.75, count: 512))
+    #expect(throws: CancellationError.self) { try buffer.redirect(to: nil) }
+}

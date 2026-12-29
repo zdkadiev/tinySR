@@ -8,7 +8,7 @@ actor AccessibilityWork {
     static let shared = AccessibilityWork()
 }
 
-/// Bound to the application, window and focused element where the shortcut was pressed.
+/// Bound to a single application, window and field for one stretch of speech.
 @AccessibilityWork
 final class InsertionTarget: CaretDestination {
     enum Outcome: Equatable, Sendable {
@@ -59,10 +59,22 @@ final class InsertionTarget: CaretDestination {
             && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
 
+    func matches(_ other: InsertionTarget) -> Bool {
+        pid == other.pid && trusted == other.trusted && isSecure == other.isSecure
+            && window == other.window && field == other.field
+    }
+
+    var acceptsDictation: Bool {
+        guard trusted, !isSecure, isFrontmost, let field else { return false }
+        let role = Self.attribute(field, kAXRoleAttribute) as? String
+        if role == kAXTextFieldRole || role == kAXTextAreaRole || role == kAXComboBoxRole { return true }
+        return isRex || selection != nil || writable(kAXSelectedTextAttribute)
+    }
+
     var focused: Bool {
         guard trusted, isFrontmost else { return false }
         let now = InsertionTarget(pid: pid)
-        return !now.isSecure && now.trusted && isFrontmost && now.window == window && now.field == field
+        return !now.isSecure && now.matches(self) && isFrontmost
     }
 
     var selection: NSRange? {
@@ -135,6 +147,18 @@ final class InsertionTarget: CaretDestination {
         // Terminals and some web editors implement Paste but not AXSelectedText.
         guard await stagePaste(text) else { return .unavailable }
         return send(key: kVK_ANSI_V, modifiers: .maskCommand, expected: expected)
+    }
+
+    /// Only address the retained element directly. An unfocused terminal or web
+    /// editor without a stable, writable AX range must never receive key events.
+    func appendWithoutFocus(_ text: String, at caret: NSRange) -> Bool {
+        guard !Task.isCancelled, trusted, !isSecure, let field, let window,
+              caret.length == 0, !usesScreenCoordinates, writable(kAXSelectedTextAttribute),
+              Self.element(field, kAXWindowAttribute) == window,
+              Self.attribute(field, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole,
+              Self.attribute(field, kAXFocusedAttribute) as? Bool == false,
+              selection == caret, !IsSecureEventInputEnabled(), !Task.isCancelled else { return false }
+        return AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success
     }
 
     // A timed-out editor may already have applied the write.

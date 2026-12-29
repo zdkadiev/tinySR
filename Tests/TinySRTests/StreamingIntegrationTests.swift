@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import Testing
@@ -211,4 +212,90 @@ private func speechFile(voice: String, phrase: String) throws -> URL {
     let job = Task { try await engine.transcribeOnStop(input, language: .english) }
     output.finish()
     await #expect(throws: CancellationError.self) { try await job.value }
+}
+
+private final class RoutedInput: RecordingInput {
+    let buffer: SampleBuffer
+    let running = true
+    init(_ buffer: SampleBuffer) { self.buffer = buffer }
+    func stop() throws -> [Float] { try buffer.finish() }
+}
+
+@MainActor @Test func oneRecordingRoutesSpeechToSeparateEditorsAcrossAFocusChange() async throws {
+    let first = try speechFile(voice: "Samantha", phrase: "Please open the project and run all the tests before the next release.")
+    defer { try? FileManager.default.removeItem(at: first) }
+    let second = try speechFile(voice: "Samantha", phrase: "The weather will be sunny and warm tomorrow morning.")
+    defer { try? FileManager.default.removeItem(at: second) }
+    let a = try SampleBuffer.read(first)
+    let b = try SampleBuffer.read(second)
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+    let pcm = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1600))
+    let channel = try #require(pcm.floatChannelData?[0])
+    let name = "TinySR.Routing.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let settings = Preferences(store: defaults)
+    settings.language = .english
+    for (timing, canAppend) in [(OutputTiming.live, true), (.onRelease, true), (.live, false)] {
+        settings.output = timing
+        let (opened, handle) = AsyncStream<SampleBuffer>.makeStream()
+        let capture = AudioCapture { stream in
+            let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+            let buffer = try SampleBuffer(format: format, stream: stream)
+            handle.yield(buffer)
+            return RoutedInput(buffer)
+        }
+        let session = Dictation(capture: capture, settings: settings, recognizer: Recognizer(models: testModels))
+        let left = LocalEditor("A: ", at: 3), right = LocalEditor("B: ", at: 3)
+        left.allowsInactiveAppend = canAppend
+        try await session.begin(at: left)
+        var iterator = opened.makeAsyncIterator()
+        let tap = try #require(await iterator.next())
+        func feed(_ samples: [Float]) {
+            for i in stride(from: 0, to: samples.count, by: 1600) {
+                let chunk = samples[i..<min(i + 1600, samples.count)]
+                pcm.frameLength = AVAudioFrameCount(chunk.count)
+                chunk.withUnsafeBufferPointer { channel.update(from: $0.baseAddress!, count: $0.count) }
+                tap.receive(pcm)
+            }
+        }
+        // Move before the decoder publishes anything. All of the first phrase
+        // belongs to the old field even if inference finishes much later.
+        feed(a)
+        left.focused = false
+        session.move(to: nil)
+        #expect(session.insertionStopped)
+        feed(a)
+        session.move(to: right)
+        #expect(!session.insertionStopped)
+        feed(b)
+        #expect(tap.meter.frames == a.count * 2 + b.count)
+        if timing == .live {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(6))
+            while right.changes.isEmpty && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(!right.changes.isEmpty)
+        } else {
+            #expect(left.changes.isEmpty && right.changes.isEmpty)
+        }
+        var stops = 0
+        let outcome = try await session.endCapture(using: board) { stops += 1 }
+        #expect(stops == 1)
+        #expect(right.view.string.contains("weather") && !right.view.string.contains("project"))
+        if canAppend {
+            #expect(outcome == .inserted)
+            #expect(left.view.string.contains("project") && !left.view.string.contains("weather"))
+            #expect(left.changes.count == 1)
+        } else {
+            #expect(outcome == .copied)
+            let pending = try #require(board.string(forType: .string))
+            #expect(pending.contains("project") && !pending.contains("weather"))
+            #expect(left.view.string == "A: ")
+        }
+        handle.finish()
+        #expect(await iterator.next() == nil)
+    }
 }

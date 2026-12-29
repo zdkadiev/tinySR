@@ -31,10 +31,13 @@ protocol CaretDestination: AnyObject, Sendable {
     func text(in range: NSRange) async -> String?
     func select(_ range: NSRange) async -> Bool
     func write(_ text: String, replacing selection: NSRange?) async -> InsertionTarget.Outcome
+    func appendWithoutFocus(_ text: String, at caret: NSRange) async -> Bool
+    @MainActor func endPasting(transcript: String?)
 }
 
 extension CaretDestination {
     var usesScreenCoordinates: Bool { false }
+    @MainActor func endPasting(transcript: String?) {}
 
     /// The empty cursor of a terminal can move when the screen reflows.
     /// A nonempty selection must always be checked exactly.
@@ -50,6 +53,7 @@ final class CaretWriter {
     let canRevise: Bool
     private var written = ""
     private var accepting = true
+    private var editing = false
     private var blocked: InsertionTarget.Outcome?
     private var pendingPaste: ContinuousClock.Instant?
 
@@ -64,6 +68,20 @@ final class CaretWriter {
     /// Keep a user's pre-existing selection intact until the final result.
     var canStream: Bool { (anchor?.length ?? 0) == 0 }
     var insertionStopped: Bool { blocked != nil }
+    var hasWritten: Bool { !written.isEmpty }
+
+    /// Only a new empty caret in a range-aware editor counts as a move.
+    /// Ignore our own temporary replacement selections and terminal reflows.
+    func caretMoved() async -> Bool {
+        guard accepting, !editing, canRevise, let expected = expectedSelection,
+              pendingPaste.map({ $0 <= .now }) ?? true,
+              let actual = await destination.selection, actual.length == 0 else { return false }
+        return accepting && !editing && expectedSelection == expected && actual != expected
+    }
+
+    func endPasting(transcript: String? = nil) {
+        destination.endPasting(transcript: transcript)
+    }
 
     func preview(_ update: LiveText) async {
         guard accepting, blocked == nil, canStream else { return }
@@ -83,8 +101,29 @@ final class CaretWriter {
         return await apply(transcript)
     }
 
-    /// Losing focus ends this insertion permanently, even if the user switches back.
-    func detach() { blocked = .focusChanged }
+    /// Stop previews permanently, even if the user later returns to this field.
+    func detach() {
+        stopPreviews()
+        blocked = .focusChanged
+    }
+
+    /// A delayed decode can still contain unsent words. Never select, erase or
+    /// synthesize a paste in a field that has lost focus.
+    func finishPrevious(_ transcript: String) async -> String? {
+        guard !Task.isCancelled, transcript != written else { return nil }
+        guard transcript.hasPrefix(written) else {
+            // A revised hypothesis can't safely replace the abandoned draft.
+            return transcript
+        }
+        let suffix = String(transcript.dropFirst(written.count))
+        guard canRevise, let anchor, let caret = expectedSelection else { return suffix }
+        if !written.isEmpty {
+            let owned = NSRange(location: anchor.location, length: written.utf16.count)
+            guard let actual = await destination.text(in: owned),
+                  actual.utf16.elementsEqual(written.utf16) else { return suffix }
+        }
+        return await destination.appendWithoutFocus(suffix, at: caret) ? nil : suffix
+    }
 
     @discardableResult
     func cancel() async -> Bool {
@@ -109,6 +148,8 @@ final class CaretWriter {
 
     private func apply(_ next: String) async -> InsertionTarget.Outcome {
         if let blocked { return blocked }
+        editing = true
+        defer { editing = false }
         guard await destination.focused else { return stop(.focusChanged) }
         let selection = await destination.selection
         let screenCoordinates = await destination.usesScreenCoordinates

@@ -12,6 +12,7 @@ final class LocalEditor: CaretDestination {
     var reportsRange = true
     var supportsReadback = true
     var rejectWrite = false
+    var allowsInactiveAppend = false
     private(set) var changes: [String] = []
     private(set) var selections: [NSRange] = []
 
@@ -33,6 +34,13 @@ final class LocalEditor: CaretDestination {
         guard canSelect else { return false }
         selections.append(range)
         view.setAccessibilitySelectedTextRange(range)
+        return true
+    }
+
+    func appendWithoutFocus(_ text: String, at caret: NSRange) -> Bool {
+        guard allowsInactiveAppend, !focused, selection == caret else { return false }
+        view.setAccessibilitySelectedText(text)
+        changes.append(text)
         return true
     }
 
@@ -180,6 +188,10 @@ private func draft(_ text: String) -> LiveText {
 
     func text(in range: NSRange) -> String? { nil }
     func select(_ range: NSRange) -> Bool { Issue.record("Selected terminal output"); return false }
+    func appendWithoutFocus(_ text: String, at caret: NSRange) -> Bool {
+        Issue.record("Tried to write into a background terminal")
+        return false
+    }
     func write(_ text: String, replacing expected: NSRange?) -> InsertionTarget.Outcome {
         guard focused, selection == expected, (expected?.length ?? 0) == 0 else { return .focusChanged }
         received += text
@@ -227,4 +239,64 @@ private func draft(_ text: String) -> LiveText {
     pane.selection = NSRange(location: 1, length: 0)
     #expect(await writer.finish("start more.") == .focusChanged)
     #expect(pane.received == "start")
+}
+
+@MainActor @Test func delayedSpeechCanOnlyAppendToTheVerifiedOriginalField() async {
+    let a = LocalEditor("A: ", at: 3)
+    let b = LocalEditor("B: ", at: 3)
+    a.allowsInactiveAppend = true
+    let writer = await CaretWriter(a)
+    await writer.preview(draft("Привет"))
+    a.focused = false
+    writer.detach()
+    let other = await CaretWriter(b)
+    await other.preview(draft("Новая фраза"))
+    await writer.preview(draft("запоздалый результат"))
+    #expect(await writer.finishPrevious("Привет, мир.") == nil)
+    #expect(a.view.string == "A: Привет, мир.")
+    #expect(await other.finish("Новая фраза.") == .inserted)
+    #expect(b.view.string == "B: Новая фраза.")
+    #expect(a.selections.isEmpty)
+}
+
+@MainActor @Test func inactiveEditsNeverOverwriteChangesOrPasteIntoTerminals() async {
+    for changed in [true, false] {
+        let field = LocalEditor(">", at: 1)
+        field.allowsInactiveAppend = true
+        let writer = await CaretWriter(field)
+        await writer.preview(draft("Old"))
+        field.focused = false
+        writer.detach()
+        if changed {
+            field.view.string = ">New"
+            field.view.setSelectedRange(NSRange(location: 4, length: 0))
+        } else {
+            field.view.setSelectedRange(NSRange(location: 0, length: 0))
+        }
+        #expect(await writer.finishPrevious("Old tail") == " tail")
+        #expect(field.changes == ["Old"])
+    }
+    let pane = TerminalPane()
+    let writer = await CaretWriter(pane)
+    await writer.preview(LiveText(committed: "start", visible: "start draft"))
+    pane.focused = false
+    writer.detach()
+    #expect(await writer.finishPrevious("start here") == " here")
+    #expect(pane.received == "start")
+}
+
+@MainActor @Test func newCaretIsDistinctFromDictationEditsAndTerminalReflow() async {
+    let editor = LocalEditor("one\ntwo", at: 3)
+    let writer = await CaretWriter(editor)
+    await writer.preview(draft(" first"))
+    await writer.preview(draft(" changed"))
+    #expect(await !writer.caretMoved())
+    editor.view.setSelectedRange(NSRange(location: 0, length: 3))
+    #expect(await !writer.caretMoved())
+    editor.view.setSelectedRange(NSRange(location: editor.view.string.utf16.count, length: 0))
+    #expect(await writer.caretMoved())
+    let pane = TerminalPane()
+    let terminal = await CaretWriter(pane)
+    pane.selection = NSRange(location: 12, length: 0)
+    #expect(await !terminal.caretMoved())
 }

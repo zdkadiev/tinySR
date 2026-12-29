@@ -162,7 +162,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if access == .notDetermined { panel.allowMicrophone() }
             return
         }
-        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         let session = Dictation(capture: capture, settings: settings)
         recording = session
         setIcon("mic", title: "Starting microphone")
@@ -171,15 +170,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // Count startup as recording for the shortcut gate. A release or
         // discard while AX or Core Audio is busy cancels this exact session.
         meter = Task {
+            let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
             let target = await InsertionTarget(pid: pid)
             guard !Task.isCancelled else { return }
             guard !target.isSecure else {
                 discard()
                 indicator.show("Secure input is active", symbol: "lock.fill", color: .systemOrange)
-                return
-            }
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
-                cancelRecording()
                 return
             }
             do {
@@ -189,6 +185,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 while !Task.isCancelled {
                     let state = try await capture.status(session.id)
                     try Task.checkCancellation()
+                    session.checkFocus()
                     let elapsed = ProcessInfo.processInfo.systemUptime - start
                     guard elapsed < 2 || state.frames > 0 else { throw SpeechError.audioUnavailable }
                     if state.frames > 0 && !session.ready {
@@ -236,15 +233,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 restoreIcon()
             }
             do {
-                let transcript = try await active.endCapture {
+                let delivery = try await active.endCapture {
                     if settings.dictationSounds { playCue(.stop) }
                 }
-                guard let result = transcript else {
+                guard let outcome = delivery else {
                     if !Task.isCancelled { indicator.cancel() }
                     return
                 }
-                try Task.checkCancellation()
-                let outcome = await active.deliver(result.text)
                 try Task.checkCancellation()
                 switch outcome {
                 case .inserted, .pasted:

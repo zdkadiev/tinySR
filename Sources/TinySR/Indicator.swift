@@ -97,8 +97,15 @@ final class Indicator {
 
     func update(_ levels: SpeechLevels, insertionStopped: Bool = false) {
         renderer.update(levels)
-        guard insertionStopped, phase.recording, interruption == nil else { return }
-        let warning = NoticeView.make("Insertion stopped", symbol: "text.cursor", color: .systemOrange,
+        guard insertionStopped else {
+            if interruption != nil {
+                clearInterruption()
+                panel.setAccessibilityLabel("Recording")
+            }
+            return
+        }
+        guard phase.recording, interruption == nil else { return }
+        let warning = NoticeView.make("Insertion paused", symbol: "text.cursor", color: .systemOrange,
                                       maxWidth: DropletView.size.width)
         let gap: CGFloat = 4
         warning.setFrameOrigin(NSPoint(x: (DropletView.size.width - warning.frame.width) / 2,
@@ -108,7 +115,7 @@ final class Indicator {
         panel.setFrame(frame, display: true)
         surface.addSubview(warning)
         interruption = warning
-        panel.setAccessibilityLabel("Recording · Insertion stopped")
+        panel.setAccessibilityLabel("Recording · Insertion paused")
     }
 
     private func clearInterruption() {
