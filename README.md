@@ -1,12 +1,13 @@
 # KeyMic
 
-Offline dictation for macOS. One global shortcut streams speech into the focused editor at the caret. KeyMic never presses Return.
+Offline dictation for macOS. One global shortcut inserts speech into the focused editor at the caret. KeyMic never presses Return.
 
 ## First use
 
 1. Open `~/Applications/KeyMic.app`. KeyMic asks for Accessibility access at startup if it needs it. Approve access in System Settings so it can type into the focused editor. Without access, dictation goes to the clipboard.
 2. Open the waveform menu and click **Allow** beside Microphone. Choose **Auto**, 🇺🇸 English, 🇷🇺 Russian or 🇺🇦 Ukrainian. Auto detects the first speech and can correct the language at the end in editors that allow revisions. Pick a fixed language if short phrases are misidentified.
 3. Focus an editor. The default shortcut is **⌥ Space**. In **Toggle** mode (the default), press once to start, wait for Earth to appear, then speak. Press again to finish. Select **Hold to talk** to record while holding the shortcut and finish on release. A recording stops at five minutes.
+4. Choose **Live** (the default) to type as you speak or **On Release** to insert the full transcript once recording stops. In **Toggle** mode, the second press ends the recording. **Dictation sounds** plays one tone when the microphone is ready and another when it stops.
 
 ## Shortcuts
 
@@ -14,21 +15,22 @@ Click the pencil in the waveform menu to change the shortcut. Press Escape to ca
 
 - Press a modified key, a function key (F1–F20), or two keys together. Pairs can include two ordinary keys or two modifiers. Release either key to finish in hold mode. A chosen shortcut can replace another app’s normal keyboard action.
 - Double-tap one key, including a modifier. In hold mode, keep the second press down as you speak. In toggle mode, double-tap again to finish.
-- Select **Use Force Click** for a Force Touch trackpad. Press firmly into the second pressure stage. Ease off to finish in hold mode. KeyMic observes pressure events, so the active app may also perform its normal Force Click action. Apps that disable this pressure stage may require a keyboard shortcut.
+- Select **Use Force Click** for a Force Touch trackpad. Click firmly with one finger. Ease off to finish in hold mode, or lift fully before the next press in toggle mode. The active app may also perform its own Force Click action. KeyMic listens for the system pressure event and, on supported built-in trackpads, can also recognize a firm physical click directly. This fallback uses the optional macOS MultitouchSupport framework while Force Click is selected. It reads touch state and force, without storing contact data. Its thresholds may differ from the system’s second click. If unavailable, KeyMic relies on system pressure events.
 
 KeyMic registers conventional hotkeys with macOS. For paired keys and double taps, it uses an Accessibility-authorized event tap only while that shortcut is selected. Left and right modifiers are distinct for these gestures. Press the keys within 350 ms. KeyMic briefly defers a possible matching ordinary key and forwards it if the gesture misses. Choose modifiers to avoid delaying ordinary typing. KeyMic doesn't save keystrokes.
 
-## Live typing
+## Text output
 
-- With an empty selection in an editor that exposes a writable caret range, KeyMic updates the text as it hears you. It replaces only the changed suffix of its previous draft. At the end it checks the full recording and applies corrections once.
-- When a terminal or other app hides the caret range, KeyMic appends small groups of words that agree across two recognition passes. KeyMic keeps one word for context when timing agrees closely or the GPU build reports high token scores in both passes. It keeps three when the alignment is uncertain or words repeat. Short phrases may appear only when you finish. Already inserted words cannot be corrected in these fields. KeyMic never guesses a number of characters to erase.
+- In **On Release**, KeyMic buffers audio in memory and starts transcription when recording ends. It checks the original field and selection before inserting the result.
+- In **Live**, with an empty selection in an editor that exposes a writable caret range, KeyMic updates the text as it hears you. It replaces only the changed suffix of its previous draft. At the end it checks the full recording and applies corrections once.
+- In **Live**, when a terminal or other app hides the caret range, KeyMic appends small groups of words that agree across two recognition passes. KeyMic keeps one word for context when timing agrees closely or the GPU build reports high token scores in both passes. It keeps three when the alignment is uncertain or words repeat. Short phrases may appear only when you finish. Already inserted words cannot be corrected in these fields. KeyMic never guesses a number of characters to erase.
 - If you selected text before recording, KeyMic waits until the end to replace that selection. If you move to another app, switch fields, or change the reported editor caret position, the indicator warns that insertion has stopped. In a Rex terminal, an empty screen cursor may shift when the terminal redraws or scrolls. KeyMic keeps appending in the original window and field while the selection stays empty. It never uses those screen offsets to select or delete text.
 - Click the menu bar icon to discard a recording. KeyMic removes a draft only if it can still verify the original field, caret, and exact text. Committed text in a terminal stays in place.
 - After a local update, check that **Accessibility** says **Enabled**. If the switch in System Settings disagrees, see [Repair permissions after an update](#repair-permissions-after-an-update).
 
 ## Living Sun
 
-The sun breathes from the center out. Speech expands the corona horizontally while the textured disk stays round. The three speech bands drive the disk, curling flames, and glow independently. Colors converge during transcription. Successful delivery ends with a pulse and fade. Enable **Completion sound** for a quiet cue. Cancellation stays silent.
+The sun breathes from the center out. Speech expands the corona horizontally while the textured disk stays round. The three speech bands drive the disk, curling flames, and glow independently. Colors converge during transcription. Successful delivery ends with a pulse and fade. The **Dictation sounds** switch controls the two recording cues. It defaults to on and respects an existing mute setting. KeyMic uses the installed macOS dictation sounds when available and falls back to Tink and Pop. Cancellation stays silent.
 
 Earth marks the first captured samples. It starts at twelve o’clock, eases clockwise one tick each second and completes a lap every minute. The orbit's tilt and proportions vary between recordings. The globe turns on an inclined axis with independently drifting clouds and a sunlit hemisphere. The panel is click-through and never takes keyboard focus.
 

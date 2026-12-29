@@ -14,13 +14,18 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     defer { store.removePersistentDomain(forName: name) }
     let settings = Preferences(store: store)
     #expect(settings.mode == .toggle)
+    #expect(settings.output == .live)
     #expect(settings.shortcut == .initial)
     #expect(settings.language == .automatic)
     settings.mode = .hold
+    settings.output = .onRelease
     settings.language = .russian
     settings.shortcut = Shortcut.hotkey(code: UInt16(kVK_F17), modifiers: 0, key: "F17")
     let next = Preferences(store: store)
     #expect(next.mode == .hold)
+    #expect(next.output == .onRelease)
+    store.set("invalid", forKey: "outputTiming")
+    #expect(Preferences(store: store).output == .live)
     #expect(next.language == .russian)
     #expect(next.shortcut == settings.shortcut)
     store.set(Data([0]), forKey: "shortcut")
@@ -80,7 +85,7 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     }
     let views = descendants(panel.view)
     let labels = views.compactMap { ($0 as? NSTextField)?.stringValue }
-    let rows = ["Language", "Completion sound", "Microphone", "Accessibility", "Shortcut", "Mode"]
+    let rows = ["Language", "Dictation sounds", "Microphone", "Accessibility", "Shortcut", "Mode", "Output"]
     #expect(labels.filter(rows.contains) == rows)
     let buttonTitles = views.compactMap { ($0 as? NSButton)?.title }
     #expect(buttonTitles.contains("Quit"))
@@ -90,22 +95,35 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     #expect(mode.segmentCount == 2)
     #expect((0..<2).map { mode.label(forSegment: $0) } == ["Hold to talk", "Toggle"])
     #expect(mode.selectedSegment == 1)
+    let output = try #require(segments.first { $0.accessibilityLabel() == "Text output" })
+    #expect((0..<2).map { output.label(forSegment: $0) } == ["Live", "On Release"])
+    #expect(output.selectedSegment == 0)
+    #expect(output.frame.width == mode.frame.width)
     let choices = try #require(segments.first { $0.accessibilityLabel() == "Speech language" })
     #expect(choices.segmentCount == 4)
     #expect((0..<4).map { choices.label(forSegment: $0) } == ["Auto", "🇺🇸", "🇷🇺", "🇺🇦"])
     #expect(choices.toolTip(forSegment: 1) == "English")
     try preview()
     let sound = try #require(views.compactMap { $0 as? NSSwitch }.first {
-        $0.accessibilityLabel() == "Completion sound"
+        $0.accessibilityLabel() == "Dictation sounds"
     })
-    sound.state = .on
+    #expect(sound.state == .on)
+    sound.state = .off
     sound.sendAction(sound.action, to: sound.target)
-    #expect(Preferences(store: store).completionSound)
+    #expect(!Preferences(store: store).dictationSounds)
+    output.selectedSegment = 1
+    output.sendAction(output.action, to: output.target)
+    #expect(Preferences(store: store).output == .onRelease)
     #expect(settings.mode == .toggle)
     mode.selectedSegment = 0
     mode.sendAction(mode.action, to: mode.target)
     #expect(Preferences(store: store).mode == .hold)
-    #expect(settings.completionSound)
+    #expect(!settings.dictationSounds)
+    #expect(settings.output == .onRelease)
+    output.selectedSegment = 0
+    output.sendAction(output.action, to: output.target)
+    #expect(Preferences(store: store).output == .live)
+    #expect(settings.mode == .hold)
     mode.selectedSegment = 1
     mode.sendAction(mode.action, to: mode.target)
     #expect(Preferences(store: store).mode == .toggle)
@@ -168,14 +186,16 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     try preview("force-")
 }
 
-@MainActor @Test func completionSoundRequiresAnOptInAndPersists() {
+@MainActor @Test func dictationSoundsDefaultOnAndRespectPreviousMute() {
     let (name, store) = temporaryPreferences()
     defer { store.removePersistentDomain(forName: name) }
     let settings = Preferences(store: store)
-    #expect(!settings.completionSound)
-    settings.completionSound = true
+    #expect(settings.dictationSounds)
+    store.set(false, forKey: "completionSound")
+    #expect(!Preferences(store: store).dictationSounds)
+    settings.dictationSounds = true
     let restored = Preferences(store: store)
-    #expect(restored.completionSound)
-    restored.completionSound = false
-    #expect(!Preferences(store: store).completionSound)
+    #expect(restored.dictationSounds)
+    restored.dictationSounds = false
+    #expect(!Preferences(store: store).dictationSounds)
 }

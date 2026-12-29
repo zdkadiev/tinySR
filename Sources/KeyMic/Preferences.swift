@@ -2,6 +2,10 @@ import AppKit
 import AVFoundation
 import Carbon.HIToolbox
 
+enum OutputTiming: String {
+    case live, onRelease
+}
+
 @MainActor
 final class Preferences {
     private let store: UserDefaults
@@ -9,16 +13,19 @@ final class Preferences {
         didSet { store.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut") }
     }
     var mode: PressMode { didSet { store.set(mode.rawValue, forKey: "mode") } }
+    var output: OutputTiming { didSet { store.set(output.rawValue, forKey: "outputTiming") } }
     var language: Language { didSet { store.set(language.rawValue, forKey: "language") } }
-    var completionSound: Bool { didSet { store.set(completionSound, forKey: "completionSound") } }
+    var dictationSounds: Bool { didSet { store.set(dictationSounds, forKey: "dictationSounds") } }
 
     init(store: UserDefaults = .standard) {
         self.store = store
         shortcut = store.data(forKey: "shortcut").flatMap(Shortcut.restore)
             ?? .initial
         mode = store.string(forKey: "mode").flatMap(PressMode.init(rawValue:)) ?? .toggle
+        output = store.string(forKey: "outputTiming").flatMap(OutputTiming.init(rawValue:)) ?? .live
         language = store.string(forKey: "language").flatMap(Language.init(rawValue:)) ?? .automatic
-        completionSound = store.bool(forKey: "completionSound")
+        dictationSounds = store.object(forKey: "dictationSounds") as? Bool
+            ?? store.object(forKey: "completionSound") as? Bool ?? true
     }
 }
 
@@ -32,6 +39,8 @@ final class SettingsPanel: NSViewController {
     private let sound = NSSwitch()
     private let mode = NSSegmentedControl(labels: ["Hold to talk", "Toggle"],
                                         trackingMode: .selectOne, target: nil, action: nil)
+    private let output = NSSegmentedControl(labels: ["Live", "On Release"],
+                                            trackingMode: .selectOne, target: nil, action: nil)
     private let languages = NSSegmentedControl(labels: ["Auto", "🇺🇸", "🇷🇺", "🇺🇦"],
                                                trackingMode: .selectOne, target: nil, action: nil)
     private let microphone = PermissionControl()
@@ -113,11 +122,11 @@ final class SettingsPanel: NSViewController {
         languages.setAccessibilityLabel("Speech language")
         row([icon("globe"), NSTextField(labelWithString: "Language"), spacer(), languages])
 
-        sound.setAccessibilityLabel("Completion sound")
-        sound.toolTip = "Play a sound when dictation finishes successfully"
+        sound.setAccessibilityLabel("Dictation sounds")
+        sound.toolTip = "Play a tone when the microphone is ready and when recording stops"
         sound.target = self
-        sound.action = #selector(changeCompletionSound)
-        row([icon("speaker.wave.1"), NSTextField(labelWithString: "Completion sound"), spacer(), sound])
+        sound.action = #selector(changeDictationSounds)
+        row([icon("speaker.wave.1"), NSTextField(labelWithString: "Dictation sounds"), spacer(), sound])
 
         divide()
         button(microphone.button, title: "Allow", action: #selector(allowMicrophone))
@@ -156,6 +165,15 @@ final class SettingsPanel: NSViewController {
         mode.setToolTip("Press once to start and again to finish", forSegment: 1)
         row([icon("record.circle"), NSTextField(labelWithString: "Mode"), spacer(), mode])
 
+        output.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+        output.segmentDistribution = .fillEqually
+        output.target = self
+        output.action = #selector(chooseOutput)
+        output.setAccessibilityLabel("Text output")
+        output.setToolTip("Type as you speak", forSegment: 0)
+        output.setToolTip("Insert the whole transcript when recording stops", forSegment: 1)
+        row([icon("text.cursor"), NSTextField(labelWithString: "Output"), spacer(), output])
+
         divide()
         let quit = NSButton()
         button(quit, title: "Quit", action: #selector(quitApp))
@@ -178,8 +196,9 @@ final class SettingsPanel: NSViewController {
         } else {
             insertion.showAction("Enable…")
         }
-        sound.state = settings.completionSound ? .on : .off
+        sound.state = settings.dictationSounds ? .on : .off
         mode.selectedSegment = settings.mode == .hold ? 0 : 1
+        output.selectedSegment = settings.output == .live ? 0 : 1
         languages.selectedSegment = Language.allCases.firstIndex(of: settings.language) ?? 0
         shortcut.title = keyMonitor == nil ? settings.shortcut.display : "Press keys…"
         shortcut.contentTintColor = keyMonitor == nil ? nil : .controlAccentColor
@@ -200,13 +219,17 @@ final class SettingsPanel: NSViewController {
         refresh()
     }
 
+    @objc private func chooseOutput() {
+        settings.output = output.selectedSegment == 0 ? .live : .onRelease
+    }
+
     @objc private func changeLanguage() {
         guard Language.allCases.indices.contains(languages.indexOfSelectedItem) else { return }
         settings.language = Language.allCases[languages.indexOfSelectedItem]
     }
 
-    @objc private func changeCompletionSound(_ sender: NSSwitch) {
-        settings.completionSound = sender.state == .on
+    @objc private func changeDictationSounds(_ sender: NSSwitch) {
+        settings.dictationSounds = sender.state == .on
     }
 
     @objc func startRecordingShortcut() {

@@ -107,8 +107,9 @@ private final class FixtureMicrophone: RecordingInput {
     }
     let indicator = Indicator()
     let shortcut = GlobalShortcut()
+    var cues: [RecordingCue] = []
     let app = AppController(settings: Preferences(store: defaults), indicator: indicator,
-                            capture: capture, shortcut: shortcut, microphoneAccess: { .authorized })
+                            capture: capture, shortcut: shortcut, playCue: { cues.append($0) }, microphoneAccess: { .authorized })
     defer {
         permit.signal()
         app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
@@ -130,13 +131,37 @@ private final class FixtureMicrophone: RecordingInput {
     #expect(indicator.phase == .starting)
     press()
     #expect(indicator.phase == .hidden && indicator.panel.isVisible) // Too early notice.
+    #expect(cues.isEmpty)
     press()
     #expect(indicator.phase == .starting)
     permit.signal()
     try #require(try await eventually { indicator.phase.recording })
     #expect(stops.withLock { $0 } == 1)
+    #expect(cues == [.start])
     press()
     #expect(indicator.phase == .processing)
     #expect(try await eventually { stops.withLock { $0 } == 2 })
     #expect(try await eventually { indicator.phase == .hidden })
+    #expect(cues == [.start, .stop])
+}
+
+@MainActor @Test func onReleaseBuffersAudioWithoutOpeningALiveSession() async throws {
+    let name = "KeyMic.Capture.\(UUID().uuidString)"
+    let store = try #require(UserDefaults(suiteName: name))
+    defer { store.removePersistentDomain(forName: name) }
+    let settings = Preferences(store: store)
+    settings.output = .onRelease
+    let capture = AudioCapture { stream in
+        #expect(stream == nil)
+        return try FixtureMicrophone()
+    }
+    for mode in [PressMode.hold, .toggle] {
+        settings.mode = mode
+        let dictation = Dictation(capture: capture, settings: settings)
+        try await dictation.start(for: InsertionTarget(pid: 0))
+        let audio = try await capture.finish(dictation.id)
+        #expect(audio.frames == 512)
+        #expect(audio.samples.count == audio.frames)
+        await dictation.cancel()
+    }
 }

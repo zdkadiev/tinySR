@@ -7,6 +7,7 @@ final class Dictation {
     private let capture: AudioCapture
     private let recognizer: Recognizer
     private let language: Language
+    private let outputTiming: OutputTiming
     private var target: InsertionTarget?
     private var writer: CaretWriter?
     private var job: Task<Transcript, Error>?
@@ -16,13 +17,14 @@ final class Dictation {
         self.capture = capture
         recognizer = Recognizer(models: Bundle.main.resourceURL!.appendingPathComponent("Models"))
         language = settings.language
+        outputTiming = settings.output
     }
 
     func start(for target: InsertionTarget) async throws {
         self.target = target
         if target.trusted { writer = await CaretWriter(target) }
         try Task.checkCancellation()
-        if let writer, writer.canStream {
+        if outputTiming == .live, let writer, writer.canStream {
             let (input, output) = AsyncStream<[Float]>.makeStream()
             try await capture.start(id, stream: output)
             try Task.checkCancellation()
@@ -43,10 +45,11 @@ final class Dictation {
         if let target, !target.isFrontmost { writer?.detach() }
     }
 
-    func endCapture() async throws -> Transcript? {
+    func endCapture(onStopped: () -> Void) async throws -> Transcript? {
         writer?.stopPreviews()
         let audio = try await capture.finish(id)
         try Task.checkCancellation()
+        onStopped()
         guard audio.frames >= Recognizer.sampleRate / 5 else {
             await cancel()
             return nil

@@ -137,6 +137,7 @@ final class GlobalShortcut {
     private var registration: EventHotKeyRef?
     private var gestureTap: GestureTap?
     private var pressureMonitor: Any?
+    private var trackpad: TrackpadPressure?
     private var pressure = ForceClickTracker()
     private var generation: UInt32 = 0
     var onEvent: ((Bool) -> Void)?
@@ -147,12 +148,26 @@ final class GlobalShortcut {
         let current = generation
         switch shortcut {
         case .forceClick:
+            // Combine physical pressure with AppKit events in the same
+            // tracker so a click seen by both paths toggles only once.
+            trackpad = TrackpadPressure { [weak self] down in
+                guard let self, self.generation == current, self.trackpad != nil else { return }
+                self.handlePressure(stage: down ? 2 : 0)
+            }
             pressureMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.pressure, .leftMouseUp]) { [weak self] event in
                 guard let self, self.generation == current, self.pressureMonitor != nil else { return }
-                let stage = event.type == .pressure && event.phase != .cancelled ? event.stage : 0
-                if let down = self.pressure.update(stage: stage) { self.onEvent?(down) }
+                if event.type == .leftMouseUp {
+                    self.trackpad?.reset()
+                    self.handlePressure(stage: 0)
+                } else if event.phase == .cancelled || event.phase == .ended {
+                    self.handlePressure(stage: 0)
+                } else {
+                    self.handlePressure(stage: event.stage)
+                }
             }
-            guard pressureMonitor != nil else { throw Failure.registration(OSStatus(eventNotHandledErr)) }
+            guard pressureMonitor != nil || trackpad != nil else {
+                throw Failure.registration(OSStatus(eventNotHandledErr))
+            }
         case .gesture(let first, let second):
             let tap = GestureTap(first: first.code, second: second.code) { [weak self] down in
                 guard let self, self.generation == current, self.gestureTap != nil else { return }
@@ -163,6 +178,10 @@ final class GlobalShortcut {
         case .hotkey(let code, let modifiers, _):
             try registerHotkey(code, modifiers: modifiers)
         }
+    }
+
+    private func handlePressure(stage: Int) {
+        if let down = pressure.update(stage: stage) { onEvent?(down) }
     }
 
     private func registerHotkey(_ code: UInt16, modifiers: UInt32) throws {
@@ -177,11 +196,14 @@ final class GlobalShortcut {
     }
 
     func resetGesture() {
+        trackpad?.reset()
         pressure = ForceClickTracker()
         gestureTap?.reset()
     }
 
     func unregister() {
+        trackpad?.invalidate()
+        trackpad = nil
         if let pressureMonitor { NSEvent.removeMonitor(pressureMonitor) }
         pressureMonitor = nil
         pressure = ForceClickTracker()

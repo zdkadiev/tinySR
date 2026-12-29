@@ -7,6 +7,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let settings: Preferences
     private let shortcut: GlobalShortcut
     private let microphoneAccess: () -> AVAuthorizationStatus
+    private let playCue: (RecordingCue) -> Void
     private let popover = NSPopover()
     private lazy var panel = SettingsPanel(settings: settings)
     private let indicator: Indicator
@@ -20,11 +21,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     init(settings: Preferences = Preferences(), indicator: Indicator = Indicator(),
          capture: AudioCapture = AudioCapture(), shortcut: GlobalShortcut = GlobalShortcut(),
+         playCue: @escaping (RecordingCue) -> Void = { $0.play() },
          microphoneAccess: @escaping () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) }) {
         self.settings = settings
         self.indicator = indicator
         self.capture = capture
         self.shortcut = shortcut
+        self.playCue = playCue
         self.microphoneAccess = microphoneAccess
         super.init()
         shortcut.onEvent = { [weak self] down in self?.handle(down: down) }
@@ -191,6 +194,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         session.ready = true
                         setIcon("record.circle.fill", title: "Recording · Click to discard")
                         indicator.ready()
+                        if settings.dictationSounds { playCue(.start) }
                     } else {
                         indicator.update(state.levels, insertionStopped: session.insertionStopped)
                     }
@@ -229,7 +233,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 restoreIcon()
             }
             do {
-                guard let result = try await active.endCapture() else {
+                let transcript = try await active.endCapture {
+                    if settings.dictationSounds { playCue(.stop) }
+                }
+                guard let result = transcript else {
                     if !Task.isCancelled { indicator.cancel() }
                     return
                 }
@@ -238,9 +245,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 try Task.checkCancellation()
                 switch outcome {
                 case .inserted, .pasted:
-                    indicator.success(sound: settings.completionSound)
+                    indicator.success(sound: false)
                 case .copied:
-                    indicator.success(sound: settings.completionSound, copied: true)
+                    indicator.success(sound: false, copied: true)
                 case .focusChanged:
                     indicator.show("Focus changed · Insertion stopped", symbol: "text.cursor")
                 case .unavailable:

@@ -172,3 +172,31 @@ import Testing
     #expect(!window.accepts(1_010_000_000, in: 90))
     #expect(!window.accepts(1_010_000_000, in: nil))
 }
+
+@Test func physicalPressureRequiresClickAndRejectsBriefSpikes() {
+    var press = TrackpadPress()
+    #expect(press.update(force: 1300, clicked: false, time: 0) == nil)
+    #expect(press.update(force: 200, clicked: true, time: 0.1) == nil)
+    #expect(press.update(force: 950, clicked: true, time: 0.12) == nil)
+    #expect(press.update(force: 160, clicked: true, time: 0.16) == nil)
+    #expect(press.update(force: 0, clicked: false, time: 0.2) == nil)
+    #expect(press.update(force: .infinity, clicked: true, time: 0.3) == nil)
+}
+
+@Test func sustainedPressureAndDeepClicksDeliverOnePairOfEdges() {
+    var press = TrackpadPress()
+    #expect(press.update(force: 430, clicked: true, time: 1) == nil)
+    #expect(press.update(force: 717, clicked: true, time: 1.08) == true)
+    #expect(press.update(force: 360, clicked: true, time: 1.1) == nil)
+    #expect(press.update(force: 160, clicked: true, time: 1.2) == false)
+    #expect(press.update(force: 1300, clicked: true, time: 1.3) == nil)
+    #expect(press.update(force: 0, clicked: false, time: 1.4) == nil)
+    #expect(press.update(force: 1232, clicked: true, time: 1.5) == true)
+    #expect(press.update(force: 0, clicked: false, time: 1.6) == false)
+}
+
+@Test func nativeAndPhysicalForceClickEventsShareOneTrigger() {
+    var tracker = ForceClickTracker()
+    let edges = [1, 2, 2, 2, 1, 0, 0].compactMap { tracker.update(stage: $0) }
+    #expect(edges == [true, false])
+}
