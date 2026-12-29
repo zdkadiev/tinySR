@@ -410,3 +410,36 @@ private actor DeliveredPhrases {
     #expect(result.text.contains("ProjectX"))
     #expect(await phrases.values.allSatisfy { $0.contains("ProjectX") })
 }
+
+@MainActor @Test func copyOnlyModeRespectsCopiesMadeDuringRecognition() async throws {
+    let url = try speechFile(voice: "Samantha", phrase: "Please open the project before lunch.")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let samples = try SampleBuffer.read(url)
+    let suite = "TinySR.Copy.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = Preferences(store: defaults)
+    settings.language = .english
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let capture = AudioCapture { stream in
+        let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+        let buffer = try SampleBuffer(format: format, stream: stream)
+        let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))!
+        pcm.frameLength = pcm.frameCapacity
+        samples.withUnsafeBufferPointer {
+            pcm.floatChannelData![0].update(from: $0.baseAddress!, count: $0.count)
+        }
+        buffer.receive(pcm)
+        return RoutedInput(buffer)
+    }
+    for manual in [false, true] {
+        let session = Dictation(capture: capture, settings: settings, recognizer: Recognizer(models: testModels))
+        try await session.begin(at: nil, clipboard: true, using: board)
+        if manual { Clipboard.copy("my copy", to: board) }
+        let outcome = try await session.endCapture(using: board) {}
+        #expect(outcome == (manual ? .unavailable : .copied))
+        if manual { #expect(board.string(forType: .string) == "my copy") }
+        else { #expect(board.string(forType: .string)?.contains("project") == true) }
+    }
+}

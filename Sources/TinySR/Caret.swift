@@ -145,6 +145,7 @@ final class CaretWriter {
     /// Stop previews permanently, even if the user later returns to this field.
     func detach() {
         stopPreviews()
+        delivery?.cancel()
         blocked = .focusChanged
     }
 

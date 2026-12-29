@@ -14,6 +14,7 @@ final class Dictation {
     private var previous: [Segment] = []
     private var monitor: FocusMonitor?
     private var stopped = false
+    private var copyGeneration: Int?
     var continuous: Bool { outputTiming == .continuous }
     private var retainedCommit = false
     private var retiring: [UUID: Task<Void, Never>] = [:]
@@ -43,7 +44,9 @@ final class Dictation {
         monitor?.refresh()
     }
 
-    func begin(at destination: (any CaretDestination)?, clipboard: Bool = false) async throws {
+    func begin(at destination: (any CaretDestination)?, clipboard: Bool = false,
+               using board: NSPasteboard = .general) async throws {
+        if clipboard { copyGeneration = board.changeCount }
         let segment = Segment(destination: destination, clipboard: clipboard, timing: outputTiming)
         try Task.checkCancellation()
         current = segment
@@ -188,6 +191,7 @@ final class Dictation {
             } else if let writer = segment.writer {
                 if await writer.finishPrevious(transcript.text) != nil { failedEarlier = true }
             } else if segment === current, segment.clipboard {
+                guard board.changeCount == copyGeneration else { return .unavailable }
                 result = Clipboard.copy(transcript.text, to: board) ? .copied : .unavailable
             } else {
                 failedEarlier = true

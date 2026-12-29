@@ -158,7 +158,7 @@ private final class FixtureMicrophone: RecordingInput {
     for mode in [PressMode.hold, .toggle] {
         settings.mode = mode
         let dictation = Dictation(capture: capture, settings: settings)
-        try await dictation.start(for: InsertionTarget(pid: 0))
+        try await dictation.begin(at: nil, clipboard: true)
         let audio = try await capture.finish(dictation.id)
         #expect(audio.frames == 512)
         #expect(audio.samples.count == audio.frames)
