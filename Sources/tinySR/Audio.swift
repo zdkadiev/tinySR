@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreAudio
 import Foundation
+import os
 
 /// A tap can outlive stop(). The lock protects the converter and captured audio, and
 /// a closed buffer drops any late callback from the previous recording.
@@ -89,8 +90,8 @@ final class SampleBuffer: @unchecked Sendable {
         }
     }
 
-    var meter: (levels: SpeechLevels, frames: Int, failed: Bool) {
-        lock.withLock { (levels, framesCaptured, failure != nil) }
+    var meter: (levels: SpeechLevels, frames: Int, failure: SpeechError?) {
+        lock.withLock { (levels, framesCaptured, failure) }
     }
 
     /// On Release keeps one buffer but excludes audio while input is paused.
@@ -113,7 +114,7 @@ final class SampleBuffer: @unchecked Sendable {
 
     func interrupt() {
         lock.withLock {
-            guard !closed else { return }
+            guard !closed, failure == nil else { return }
             failure = .audioUnavailable
             stream?.finish()
         }
@@ -181,7 +182,7 @@ actor AudioCapture {
     func status(_ id: UUID) throws -> (levels: SpeechLevels, frames: Int) {
         guard let active, active.id == id else { throw CancellationError() }
         let meter = active.input.buffer.meter
-        guard !meter.failed else { throw SpeechError.audioConversion }
+        if let failure = meter.failure { throw failure }
         guard active.input.running else { throw SpeechError.audioUnavailable }
         return (meter.levels, meter.frames)
     }
@@ -198,43 +199,101 @@ actor AudioCapture {
     }
 }
 
+struct InputRoute: Equatable {
+    let device: AudioDeviceID
+    let hardwareFormat: AVAudioFormat
+    let tapFormat: AVAudioFormat
+
+    fileprivate static var defaultInputAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                                   mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    }
+
+    fileprivate static func defaultDevice() -> AudioDeviceID? {
+        var address = defaultInputAddress
+        var device = AudioDeviceID()
+        var size = UInt32(MemoryLayout.size(ofValue: device))
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil,
+                                         &size, &device) == noErr, device != kAudioObjectUnknown else { return nil }
+        return device
+    }
+
+    static func current(_ input: AVAudioInputNode) -> InputRoute? {
+        var device = AudioDeviceID()
+        var size = UInt32(MemoryLayout.size(ofValue: device))
+        guard let unit = input.audioUnit,
+              AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global,
+                                   0, &device, &size) == noErr,
+              device == defaultDevice() else { return nil }
+        return InputRoute(device: device, hardwareFormat: input.inputFormat(forBus: 0),
+                          tapFormat: input.outputFormat(forBus: 0))
+    }
+}
+
+/// AVAudioEngine can announce our own device binding after start() succeeds.
+/// Read the graph on AudioCapture's executor, never on AVFAudio's notification queue.
+final class InputRouteMonitor {
+    private let needsCheck = OSAllocatedUnfairLock(initialState: true)
+    private let observer: NSObjectProtocol
+    private let original: InputRoute
+    private let buffer: SampleBuffer
+
+    init(engine: AVAudioEngine, original: InputRoute, buffer: SampleBuffer) {
+        self.original = original
+        self.buffer = buffer
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+            object: engine, queue: nil) { [needsCheck] _ in
+                needsCheck.withLock { $0 = true }
+            }
+    }
+
+    deinit { NotificationCenter.default.removeObserver(observer) }
+
+    func validate(running: Bool, current: () -> InputRoute?) -> Bool {
+        let changed = needsCheck.withLock { pending in
+            defer { pending = false }
+            return pending
+        }
+        guard running, !changed || current() == original else {
+            buffer.interrupt()
+            return false
+        }
+        return true
+    }
+}
+
 private final class Microphone: RecordingInput {
     private let engine = AVAudioEngine()
     let buffer: SampleBuffer
     private var active = false
-    private var configuration: NSObjectProtocol?
+    private var monitor: InputRouteMonitor?
     private var inputListener: AudioObjectPropertyListenerBlock?
-    private var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
-        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    private var address = InputRoute.defaultInputAddress
     private let system = AudioObjectID(kAudioObjectSystemObject)
 
     init(stream: AsyncStream<[Float]>.Continuation?) throws {
         guard AVCaptureDevice.default(for: .audio) != nil else { throw SpeechError.audioUnavailable }
         let input = engine.inputNode
-        // Bind the input unit to this device. A default-device change must
-        // close the original stream before the engine can follow a fallback.
-        var device = AudioDeviceID()
-        var size = UInt32(MemoryLayout.size(ofValue: device))
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &device) == noErr,
-              device != kAudioObjectUnknown, let unit = input.audioUnit,
+        // Pin this session to one device even if macOS selects a fallback.
+        guard var device = InputRoute.defaultDevice(), let unit = input.audioUnit,
               AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global,
-                                   0, &device, size) == noErr else { throw SpeechError.audioUnavailable }
-        let format = input.outputFormat(forBus: 0)
-        guard input.inputFormat(forBus: 0).sampleRate > 0 else { throw SpeechError.audioUnavailable }
-        buffer = try SampleBuffer(format: format, stream: stream)
-        let listener: AudioObjectPropertyListenerBlock = { [buffer] _, _ in buffer.interrupt() }
+                                   0, &device, UInt32(MemoryLayout<AudioDeviceID>.size)) == noErr,
+              let original = InputRoute.current(input), original.device == device,
+              original.hardwareFormat.sampleRate > 0 else { throw SpeechError.audioUnavailable }
+        buffer = try SampleBuffer(format: original.tapFormat, stream: stream)
+        let listener: AudioObjectPropertyListenerBlock = { [buffer, device] _, _ in
+            if InputRoute.defaultDevice() != device { buffer.interrupt() }
+        }
         guard AudioObjectAddPropertyListenerBlock(system, &address, nil, listener) == noErr else {
             throw SpeechError.audioUnavailable
         }
         inputListener = listener
-        var current = AudioDeviceID()
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &current) == noErr, current == device else {
+        guard InputRoute.defaultDevice() == device else {
             removeObservers()
             throw SpeechError.audioUnavailable
         }
-        configuration = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
-            object: engine, queue: nil) { [buffer] _ in buffer.interrupt() }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tap(buffer))
+        monitor = InputRouteMonitor(engine: engine, original: original, buffer: buffer)
+        input.installTap(onBus: 0, bufferSize: 1024, format: original.tapFormat, block: Self.tap(buffer))
         do {
             try engine.start()
             active = true
@@ -246,8 +305,7 @@ private final class Microphone: RecordingInput {
     }
 
     private func removeObservers() {
-        if let configuration { NotificationCenter.default.removeObserver(configuration) }
-        configuration = nil
+        monitor = nil
         if let inputListener { AudioObjectRemovePropertyListenerBlock(system, &address, nil, inputListener) }
         inputListener = nil
     }
@@ -267,5 +325,8 @@ private final class Microphone: RecordingInput {
         return try buffer.finish(keepingValidAudio: true)
     }
 
-    var running: Bool { engine.isRunning }
+    var running: Bool {
+        guard let monitor else { return false }
+        return monitor.validate(running: engine.isRunning) { InputRoute.current(engine.inputNode) }
+    }
 }

@@ -19,7 +19,7 @@ func streamingConversionAndLateFrames(rate: Double) throws {
         }
         recording.receive(input)
     }
-    #expect(!recording.meter.failed)
+    #expect(recording.meter.failure == nil)
     let samples = try recording.finish()
     #expect(abs(samples.count - 16_000) <= 64)
     let rms = sqrt(samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(samples.count))
@@ -35,7 +35,7 @@ func streamingConversionAndLateFrames(rate: Double) throws {
     let input = try #require(AVAudioPCMBuffer(pcmFormat: after, frameCapacity: 1024))
     input.frameLength = 1024
     recording.receive(input)
-    #expect(recording.meter.failed)
+    #expect(recording.meter.failure == .audioConversion)
     #expect(throws: SpeechError.audioConversion) { try recording.finish() }
 }
 
@@ -166,7 +166,7 @@ func meterSeparatesSpeechBandsAfterResampling(frequency: Double) throws {
     recording.receive(source)
     recording.interrupt()
     recording.receive(source)
-    #expect(recording.meter.failed)
+    #expect(recording.meter.failure == .audioUnavailable)
     #expect(try recording.finish(keepingValidAudio: true).count == 1024)
 }
 
@@ -195,8 +195,79 @@ func meterSeparatesSpeechBandsAfterResampling(frequency: Double) throws {
     buffer.allowContinuous()
     buffer.receive(source)
     buffer.receive(source)
-    #expect(buffer.meter.failed)
+    #expect(buffer.meter.failure == .audioConversion)
     var iterator = stream.makeAsyncIterator()
     #expect(await iterator.next()?.count == 512)
     #expect(await iterator.next() == nil)
+}
+
+@Test func unchangedEngineNotificationKeepsTheTapAndStreamOpen() async throws {
+    let engine = AVAudioEngine()
+    let mono = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+    let source = try #require(AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 4800))
+    source.frameLength = 4800
+    source.floatChannelData![0].update(repeating: 0.25, count: 4800)
+    let (stream, output) = AsyncStream<[Float]>.makeStream()
+    let buffer = try SampleBuffer(format: mono, stream: output)
+    let uninterrupted = try SampleBuffer(format: mono)
+    let route = InputRoute(device: 96, hardwareFormat: mono, tapFormat: mono)
+    let monitor = InputRouteMonitor(engine: engine, original: route, buffer: buffer)
+    for _ in 0..<3 {
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+        #expect(monitor.validate(running: true) { route })
+        let before = buffer.meter.frames
+        buffer.receive(source)
+        uninterrupted.receive(source)
+        #expect(buffer.meter.frames > before)
+    }
+    #expect(buffer.meter.failure == nil)
+    _ = try buffer.finish()
+    var samples = [Float]()
+    for await chunk in stream { samples += chunk }
+    // The converter may retain a fractional block between pushes. Compare
+    // against uninterrupted conversion of exactly the same PCM buffers.
+    #expect(try samples == uninterrupted.finish())
+}
+
+@Test func changingInputDeviceWithIdenticalFormatStopsDelivery() throws {
+    let engine = AVAudioEngine()
+    let mono = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+    let source = try #require(AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 4800))
+    source.frameLength = 4800
+    source.floatChannelData![0].update(repeating: 0.25, count: 4800)
+    let buffer = try SampleBuffer(format: mono)
+    let original = InputRoute(device: 96, hardwareFormat: mono, tapFormat: mono)
+    let next = InputRoute(device: 82, hardwareFormat: mono, tapFormat: mono)
+    let monitor = InputRouteMonitor(engine: engine, original: original, buffer: buffer)
+    #expect(monitor.validate(running: true) { original })
+    buffer.receive(source)
+    let received = buffer.meter.frames
+    #expect(received > 0)
+    NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+    #expect(!monitor.validate(running: true) { next })
+    buffer.receive(source)
+    #expect(buffer.meter.failure == .audioUnavailable)
+    #expect(try buffer.finish(keepingValidAudio: true).count == received)
+}
+
+@Test func changedFormatOrLostDeviceCannotPassAConfigurationCheck() throws {
+    let mono = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+    let other = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+    let stereo = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+    let original = InputRoute(device: 96, hardwareFormat: mono, tapFormat: mono)
+    let cases: [(Bool, InputRoute?)] = [
+        (true, .init(device: 96, hardwareFormat: other, tapFormat: mono)),
+        (true, .init(device: 96, hardwareFormat: mono, tapFormat: stereo)),
+        (true, nil),
+        (false, original)
+    ]
+    for (running, next) in cases {
+        let engine = AVAudioEngine()
+        let buffer = try SampleBuffer(format: mono)
+        let monitor = InputRouteMonitor(engine: engine, original: original, buffer: buffer)
+        #expect(monitor.validate(running: true) { original })
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+        #expect(!monitor.validate(running: running) { next })
+        #expect(buffer.meter.failure == .audioUnavailable)
+    }
 }

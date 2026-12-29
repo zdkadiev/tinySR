@@ -37,7 +37,7 @@ tinySR registers conventional hotkeys with macOS. For paired keys and double tap
 
 Choose **Continuous** with either Toggle or Hold to talk. The microphone stays open through silence and field switches. tinySR commits completed phrases, keeps a revisable draft in compatible editors and uses bounded windows during uninterrupted speech. Cancelling leaves completed phrases in place. A starting selection is replaced on the first completed phrase. With Accessibility disabled, only the last phrase is available for copying at stop. Use On Release for a single clipboard result of up to five minutes.
 
-An input device or audio configuration change interrupts recording. tinySR processes the valid audio it has already received. Start a new recording to use another input.
+Recording continues through an audio notification if the engine is running and the input device and formats are unchanged. If the device changes, the input format changes or the engine stops, tinySR processes the valid audio it has already received. Start a new recording to use another input.
 
 ## Dictionary and corrections
 
@@ -118,6 +118,7 @@ open "$HOME/Applications/tinySR.app"
 To use an existing copy of the exact model during a build, run `TINYSR_MODEL="$HOME/Downloads/en-ru-uk.tzf" make check`. The app bundle is created under `dist/tinySR.app`. Quit tinySR before updating. Local builds are ad hoc signed by default. After a rebuild, macOS may require you to re-enable Accessibility for the new build. Set `SIGN_IDENTITY` to a local signing identity if desired.
 
 - `make test` exercises the shortcut, settings, audio conversion, silence, errors, isolated pasteboards, native text views, and live recognition using the Samantha and Milena system voices.
+- To test a hardware route change, use `TINYSR_TEST_VIRTUAL_INPUT=<virtual-device-id> Tools/test.sh --filter rebindingTheAudioUnit` with the built-in input selected, a virtual input available, and existing microphone permission for the test process. This optional test rebinds a stopped test engine only. It never starts capture or changes the system default.
 - `TINYSR_REALTIME=1 make test` feeds the integration test at speaking speed and reports when text first appeared.
 - `make check` also verifies the signed bundle, system library dependencies, model checksums, automatic versus manual recognition, and installer warnings with temporary signed test bundles.
 - [Synthetic replay and stress results](Replay.md) include CPU and Core ML comparisons, first words, finalization and memory.

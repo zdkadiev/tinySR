@@ -203,3 +203,22 @@ private final class FixtureMicrophone: RecordingInput {
     await HeadsetOutput.waitForPlayback(sampleRate: { 16_000 }, sleep: { elapsed += $0 })
     #expect(elapsed == .milliseconds(775))
 }
+
+@Test func captureStatusPreservesTheFirstInputFailure() async throws {
+    let capture = AudioCapture { _ in try FixtureMicrophone() }
+    let id = UUID()
+    let buffer = try await capture.start(id)
+    buffer.interrupt()
+    await #expect(throws: SpeechError.audioUnavailable) { try await capture.status(id) }
+    await #expect(throws: SpeechError.audioUnavailable) { try await capture.stop(id) }
+
+    let next = UUID()
+    let another = try await capture.start(next)
+    let changed = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+    let pcm = try #require(AVAudioPCMBuffer(pcmFormat: changed, frameCapacity: 1024))
+    pcm.frameLength = 1024
+    another.receive(pcm)
+    another.interrupt()
+    await #expect(throws: SpeechError.audioConversion) { try await capture.status(next) }
+    await #expect(throws: SpeechError.audioConversion) { try await capture.stop(next) }
+}
