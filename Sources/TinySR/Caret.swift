@@ -92,10 +92,34 @@ final class CaretWriter {
         _ = await apply(next)
     }
 
-    func stopPreviews() { accepting = false }
+    // Updates are cumulative even in a terminal. Replacing a pending update
+    // cannot lose an append. apply() computes the suffix after the last write.
+    private var pending: LiveText?
+    private var delivery: Task<Void, Never>?
+
+    func enqueue(_ update: LiveText) {
+        guard accepting, blocked == nil else { return }
+        pending = update
+        guard delivery == nil else { return }
+        delivery = Task {
+            while let update = pending {
+                pending = nil
+                await preview(update)
+            }
+            delivery = nil
+        }
+    }
+
+    func stopPreviews() {
+        accepting = false
+        pending = nil
+    }
+
+    func settle() async { await delivery?.value }
 
     func finish(_ transcript: String) async -> InsertionTarget.Outcome {
         stopPreviews()
+        await settle()
         await waitForPaste()
         guard !Task.isCancelled, !transcript.isEmpty else { return .unavailable }
         return await apply(transcript)
@@ -110,6 +134,7 @@ final class CaretWriter {
     /// A delayed decode can still contain unsent words. Never select, erase or
     /// synthesize a paste in a field that has lost focus.
     func finishPrevious(_ transcript: String) async -> String? {
+        await settle()
         guard !Task.isCancelled, transcript != written else { return nil }
         guard transcript.hasPrefix(written) else {
             // A revised hypothesis can't safely replace the abandoned draft.
@@ -128,6 +153,7 @@ final class CaretWriter {
     @discardableResult
     func cancel() async -> Bool {
         stopPreviews()
+        await settle()
         guard !written.isEmpty else { return true }
         guard canRevise, blocked == nil else { return false }
         let outcome = await apply("")

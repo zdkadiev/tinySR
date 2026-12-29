@@ -309,3 +309,15 @@ private final class RoutedInput: RecordingInput {
         #expect(await iterator.next() == nil)
     }
 }
+
+@Test func weightsAndDetectionAreScopedToOneRecording() throws {
+    let first = Recognizer(models: testModels)
+    let next = Recognizer(models: testModels)
+    let model = try first.loadModel()
+    #expect(try first.loadModel() === model)
+    #expect(try next.loadModel() !== model)
+    let silence = [Float](repeating: 0, count: 16000)
+    for _ in 0..<3 {
+        #expect(throws: SpeechError.noSpeech) { try first.detect(in: silence) }
+    }
+}

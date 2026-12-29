@@ -300,3 +300,20 @@ private func draft(_ text: String) -> LiveText {
     pane.selection = NSRange(location: 12, length: 0)
     #expect(await !terminal.caretMoved())
 }
+
+@MainActor @Test func pendingDraftsCoalesceWithoutLosingTerminalWords() async {
+    let editor = LocalEditor("$ ", at: 2)
+    editor.canSelect = false
+    let writer = await CaretWriter(editor)
+    for words in ["one", "one two", "one two three"] {
+        writer.enqueue(LiveText(committed: words, visible: "unstable"))
+    }
+    await writer.settle()
+    #expect(editor.changes == ["one two three"])
+    writer.enqueue(LiveText(committed: "one two three four", visible: "unstable"))
+    await writer.settle()
+    #expect(editor.changes == ["one two three", " four"])
+    writer.detach()
+    writer.enqueue(LiveText(committed: "late", visible: "late"))
+    #expect(editor.view.string == "$ one two three four")
+}

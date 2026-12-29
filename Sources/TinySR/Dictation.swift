@@ -79,7 +79,9 @@ final class Dictation {
         guard let samples = try? buffer.redirect(to: next.stream, paused: next.blocked) else { return }
         old.detach()
         old.close(samples)
-        old.writer?.endPasting()
+        if let writer = old.writer {
+            Task { await writer.settle(); writer.endPasting() }
+        }
         if !old.skipped { previous.append(old) }
         current = next
         next.decode(using: recognizer, language: language)
@@ -221,9 +223,18 @@ private final class Segment {
             try Task.checkCancellation()
             if live, let writer = await prepareWriter() {
                 try Task.checkCancellation()
-                let revise = await !writer.canStream || writer.canRevise
+                if await !writer.canStream {
+                    var samples = [Float]()
+                    for await chunk in input {
+                        try Task.checkCancellation()
+                        samples.append(contentsOf: chunk)
+                    }
+                    try Task.checkCancellation()
+                    return try recognizer.transcribe(samples, language: language)
+                }
+                let revise = writer.canRevise
                 return try await recognizer.listen(to: input, language: language, reviseOnRelease: revise) { text in
-                    await writer.preview(text)
+                    await writer.enqueue(text)
                 }
             }
             return try await recognizer.transcribeOnStop(input, language: language)

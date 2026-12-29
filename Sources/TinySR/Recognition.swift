@@ -67,8 +67,8 @@ struct WordStream {
     }
 }
 
-/// The native model stays on the decoding task and outlives every session created from it.
-final class RecognitionModel {
+/// TinyASR permits concurrent sessions on immutable, preconfigured weights.
+final class RecognitionModel: @unchecked Sendable {
     let handle: OpaquePointer
 
     init(pack: URL, vad: URL, threads: UInt32) throws {
@@ -83,10 +83,37 @@ final class RecognitionModel {
     deinit { tinyasr_free(handle) }
 }
 
-/// Each call owns its native objects and worker threads. Nothing stays loaded between dictations.
+/// One cache per dictation. No mutable decoder, audio or text crosses segments.
+final class RecognitionResources: @unchecked Sendable {
+    private let lock = NSLock()
+    private var models: [UInt32: RecognitionModel] = [:]
+    private var detector: OpaquePointer?
+
+    deinit { if let detector { tinylid_free(detector) } }
+
+    func model(threads: UInt32, load: () throws -> RecognitionModel) rethrows -> RecognitionModel {
+        try lock.withLock {
+            if let cached = models[threads] { return cached }
+            let model = try load()
+            models[threads] = model
+            return model
+        }
+    }
+
+    func languageDetector(load: () throws -> OpaquePointer) rethrows -> OpaquePointer {
+        try lock.withLock {
+            if let detector { return detector }
+            let loaded = try load()
+            detector = loaded
+            return loaded
+        }
+    }
+}
+
 struct Recognizer: Sendable {
     static let sampleRate = 16_000
     let models: URL
+    let resources = RecognitionResources()
     // Four workers were fastest for file recognition on an M4 Pro.
     private let threads = UInt32(min(4, ProcessInfo.processInfo.activeProcessorCount))
     private var vad: URL { models.appendingPathComponent("silero_vad.onnx") }
@@ -103,8 +130,10 @@ struct Recognizer: Sendable {
     }()
 
     func loadModel(appendOnly: Bool = false) throws -> RecognitionModel {
-        try RecognitionModel(pack: models.appendingPathComponent("en-ru-uk.tzf"), vad: vad,
-                             threads: appendOnly ? Self.phraseThreads : threads)
+        let count = appendOnly ? Self.phraseThreads : threads
+        return try resources.model(threads: count) {
+            try RecognitionModel(pack: models.appendingPathComponent("en-ru-uk.tzf"), vad: vad, threads: count)
+        }
     }
 
     func transcribeOnStop(_ audio: AsyncStream<[Float]>, language: Language) async throws -> Transcript {
@@ -152,19 +181,26 @@ struct Recognizer: Sendable {
         return Transcript(text: text, language: selected)
     }
 
-    func detect(in samples: [Float]) throws -> (language: Language, confidence: Float) {
+    private func loadDetector() throws -> OpaquePointer {
         let bytes = try Data(contentsOf: models.appendingPathComponent("tinylid.bin"), options: .mappedIfSafe)
         guard let detector = bytes.withUnsafeBytes({ tinylid_load($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }) else {
             throw SpeechError.model("Can’t load the language detector")
         }
-        defer { tinylid_free(detector) }
-        let voice = try Data(contentsOf: vad, options: .mappedIfSafe)
+        let voice: Data
+        do { voice = try Data(contentsOf: vad, options: .mappedIfSafe) }
+        catch { tinylid_free(detector); throw error }
         let configured = voice.withUnsafeBytes {
             tinylid_set_vad(detector, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
         }
-        guard configured == 0 else { throw SpeechError.model("Can’t load the speech detector") }
+        guard configured == 0 else { tinylid_free(detector); throw SpeechError.model("Can’t load the speech detector") }
         tinylid_set_threads(detector, threads)
 
+        return detector
+    }
+
+    func detect(in samples: [Float]) throws -> (language: Language, confidence: Float) {
+        let detector = try resources.languageDetector(load: loadDetector)
+        defer { withExtendedLifetime(resources) {} }
         var code = [CChar](repeating: 0, count: 32)
         let candidates = Language.allCases.filter { $0 != .automatic }.map(\.rawValue).joined(separator: ",")
         var confidence: Float = 0
