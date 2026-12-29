@@ -140,10 +140,10 @@ struct Recognizer: Sendable {
 
     func transcribeOnStop(_ audio: AsyncStream<[Float]>, language: Language) async throws -> Transcript {
         try Task.checkCancellation()
-        let model = try loadModel()
+        _ = try loadModel()
         for await samples in audio {
             try Task.checkCancellation()
-            return try transcribe(samples, language: language, reusing: model)
+            return try await finalRecording(samples, language: language)
         }
         throw CancellationError()
     }

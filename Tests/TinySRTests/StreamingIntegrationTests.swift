@@ -321,3 +321,19 @@ private final class RoutedInput: RecordingInput {
         #expect(throws: SpeechError.noSpeech) { try first.detect(in: silence) }
     }
 }
+
+@Test func autoSwitchesOnlyAcrossUtterancesInBothDirections() async throws {
+    let ru = try speechFile(voice: "Milena", phrase: "Привет, как дела? Проверь последние изменения в проекте и запусти все тесты.")
+    defer { try? FileManager.default.removeItem(at: ru) }
+    let en = try speechFile(voice: "Samantha", phrase: "The weather will be sunny and warm tomorrow morning.")
+    defer { try? FileManager.default.removeItem(at: en) }
+    let a = try SampleBuffer.read(ru)
+    let b = try SampleBuffer.read(en)
+    let engine = Recognizer(models: testModels)
+    for (first, last) in [(a, b), (b, a)] {
+        let samples = first + Array(repeating: Float(0), count: 24000) + last
+        let result = try await engine.finalRecording(samples, language: .automatic)
+        #expect(result.text.lowercased().components(separatedBy: "weather").count == 2)
+        #expect(result.text.lowercased().components(separatedBy: "проект").count == 2)
+    }
+}

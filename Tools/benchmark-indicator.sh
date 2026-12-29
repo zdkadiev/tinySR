@@ -20,7 +20,7 @@ fi
 if [[ "${1:-}" == --stress ]]; then
     shift
     swiftc "${flags[@]}" -D STRESS -I Sources/CTinyASR -L .deps/tinyasr/target/release \
-        Sources/TinySR/{Audio,SpeechAnalyzer,Recognition,LiveRecognition,Caret,Insertion}.swift "${renderer[@]}" \
+        Sources/TinySR/{Audio,Profiles,SpeechAnalyzer,Recognition,LiveRecognition,Caret,Insertion}.swift "${renderer[@]}" \
         "${tools[@]}" Tools/StressIndicator.swift -o "$dir/stress"
     say -v Samantha -r 165 -o "$dir/fixture.aiff" "Please open the project and run all the tests before the next release."
     "$dir/stress" "$dir/fixture.aiff" "$@"

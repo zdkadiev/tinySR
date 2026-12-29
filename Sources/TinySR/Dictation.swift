@@ -237,18 +237,18 @@ private final class Segment {
                         samples.append(contentsOf: chunk)
                     }
                     try Task.checkCancellation()
-                    return try recognizer.transcribe(samples, language: language)
+                    return try await recognizer.finalRecording(samples, language: language)
                 }
                 let revise = writer.canRevise
                 return try await recognizer.listen(to: input, language: language, reviseOnRelease: revise) { text in
                     await writer.enqueue(text)
                 }
             }
-            let model = try base.loadModel()
+            _ = try base.loadModel()
             for await samples in input {
                 try Task.checkCancellation()
                 recognizer.profile = profiles.resolved(for: await destination?.bundleID)
-                return try recognizer.transcribe(samples, language: language, reusing: model)
+                return try await recognizer.finalRecording(samples, language: language)
             }
             throw CancellationError()
         }

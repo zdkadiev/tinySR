@@ -112,6 +112,16 @@ struct LiveWords {
         let open: [WordStream.Word]?
         let tail: [WordStream.Word]?
         let scores: [Float]?
+        let at: Double?
+        let p: Double?
+    }
+
+    private var tentativeEnd: Double?
+    private(set) var confirmedEnd: Double?
+
+    mutating func takeBoundary() -> Double? {
+        defer { confirmedEnd = nil }
+        return confirmedEnd
     }
 
     private var phrases: LivePhrases?
@@ -133,6 +143,11 @@ struct LiveWords {
                     confirmed = WordStream()
                 }
                 let words = event.words ?? []
+                if !words.isEmpty, let end = tentativeEnd,
+                   (words.last?.end ?? end) <= end + 0.12 {
+                    confirmedEnd = end
+                    tentativeEnd = nil
+                }
                 confirmed.append(phrases?.commit(words) ?? words)
                 let text = confirmed.singleLine
                 next = LiveText(committed: text, visible: text)
@@ -151,7 +166,7 @@ struct LiveWords {
                 draft.append(event.tail ?? [])
                 next = LiveText(committed: next.committed, visible: draft.singleLine)
             case .eou:
-                continue
+                tentativeEnd = (event.p ?? 0) > 0.5 ? event.at : nil
             }
         }
         guard next != current else { return nil }
@@ -195,6 +210,13 @@ private final class LiveDecoder {
         }
     }
 
+    // TinyASR timestamps include the four warm-up frames.
+    func takeBoundary() -> Int? {
+        guard let end = words.takeBoundary(), end.isFinite, end > 0.16, end < 1000000 else { return nil }
+        return Int(((end - 0.16) * Double(Recognizer.sampleRate)).rounded())
+    }
+
+    var committed: String { words.final }
     var hasCommittedText: Bool { !words.final.isEmpty }
 
     func finish() throws -> Transcript {
@@ -222,6 +244,11 @@ extension Recognizer {
         // while Auto collects enough audio for language detection.
         try Task.checkCancellation()
         let model = try loadModel(appendOnly: !reviseOnRelease)
+        let readyPhrases = !reviseOnRelease && profile.finishedPhrases == true
+        var completed = ""
+        var priorLanguage: Language?
+        var boundary: Int?
+        var checkAt = 0
         var samples = [Float]()
         var decoder: LiveDecoder?
         var background: FileDecoder?
@@ -234,7 +261,7 @@ extension Recognizer {
             try Task.checkCancellation()
             received += chunk.count
             let starting = decoder == nil
-            if reviseOnRelease || decoder?.hasCommittedText != true {
+            if reviseOnRelease || language == .automatic || readyPhrases || decoder?.hasCommittedText != true {
                 samples.append(contentsOf: chunk)
             }
             if starting {
@@ -258,37 +285,122 @@ extension Recognizer {
                     guard guess.confidence >= 0.6 || samples.count - onset >= 2 * detectionInterval else {
                         continue
                     }
-                    selected = guess.language
+                    selected = guess.confidence < 0.8 ? priorLanguage ?? guess.language : guess.language
                 }
                 if reviseOnRelease { background = try? FileDecoder(model: model, language: selected, profile: profile) }
-                decoder = try LiveDecoder(model: model, language: selected, appendOnly: !reviseOnRelease)
+                decoder = try LiveDecoder(model: model, language: selected, appendOnly: !reviseOnRelease && !readyPhrases)
             }
-            guard let decoder else { continue }
-            let update = try decoder.push(starting ? samples[replayStart...] : chunk[...])
+            // Hold the next utterance until it can be routed. An EOU prediction
+            // alone is speculative until TinyASR freezes the preceding words.
+            var replay = starting ? replayStart : nil
+            if let cut = boundary, let active = decoder {
+                guard samples.count >= checkAt else { continue }
+                let span = Array(samples[max(cut, samples.count - 3 * Self.sampleRate)...])
+                let guess: (language: Language, confidence: Float)
+                do { guess = try detect(in: span) }
+                catch SpeechError.noSpeech {
+                    checkAt = samples.count + detectionInterval
+                    continue
+                }
+                if guess.confidence >= 0.8, guess.language != active.language {
+                    let prefix = reviseOnRelease
+                        ? try transcribe(Array(samples[..<cut]), language: active.language, reusing: model).text
+                        : active.committed
+                    completed = joined(completed, prefix)
+                    samples = Array(samples[cut...])
+                    decoder = try LiveDecoder(model: model, language: guess.language, appendOnly: !reviseOnRelease)
+                    background = reviseOnRelease ? try? FileDecoder(model: model, language: guess.language, profile: profile) : nil
+                    replayStart = 0
+                    replay = 0
+                } else {
+                    replay = cut
+                }
+                boundary = nil
+            }
+            guard let active = decoder else { continue }
+            let update = try active.push(replay.map { samples[$0...] } ?? chunk[...])
+            if let end = active.takeBoundary() {
+                let cut = min(samples.count, replayStart + end)
+                if readyPhrases, cut > 0 {
+                    let phrase = try transcribe(Array(samples[..<cut]), language: active.language, reusing: model)
+                    completed = joined(completed, phrase.text)
+                    await onUpdate(LiveText(committed: completed, visible: completed))
+                    priorLanguage = active.language
+                    samples = Array(samples[cut...])
+                    decoder = nil
+                    firstVoiceAt = nil
+                    replayStart = 0
+                    nextDetection = 2 * detectionInterval
+                    continue
+                }
+                if language == .automatic, cut > 0 {
+                    // The current push already consumed the small tail after the time stamp.
+                    boundary = samples.count
+                    checkAt = samples.count + 2 * detectionInterval
+                }
+            }
             // Once an append-only phrase is published, finish must use the same
             // session. Retaining a second copy of the recording no longer helps.
-            if !reviseOnRelease, decoder.hasCommittedText, !samples.isEmpty { samples = [] }
-            if let update {
+            if language != .automatic, !readyPhrases, !reviseOnRelease, active.hasCommittedText, !samples.isEmpty { samples = [] }
+            if let update, !readyPhrases {
                 try Task.checkCancellation()
-                await onUpdate(update)
+                await onUpdate(LiveText(committed: joined(completed, update.committed),
+                                        visible: joined(completed, update.visible)))
             }
             background?.offer(samples, slot: resources.backgroundSlot)
         }
         try Task.checkCancellation()
         guard received >= Self.sampleRate / 5 else { throw SpeechError.noSpeech }
-        if let decoder, !reviseOnRelease, decoder.hasCommittedText {
-            // A terminal can't revise an earlier phrase. Keep that exact prefix.
-            return try decoder.finish()
+        if let decoder, !reviseOnRelease, !readyPhrases, decoder.hasCommittedText {
+            if let cut = boundary, cut < samples.count { _ = try decoder.push(samples[cut...]) }
+            let tail = try decoder.finish()
+            return Transcript(text: joined(completed, tail.text), language: tail.language)
         }
-        // A short clip can end before language detection. Recheck the full recording
-        // in revisable editors using the same weights, including in Auto mode.
         decoder = nil
-        let selected = try language == .automatic ? detect(in: samples).language : language
-        if let background, selected == background.language,
-           let result = try? await background.complete(samples) {
-            return result
+        do {
+            let selected = try language == .automatic ? detect(in: samples).language : language
+            let tail: Transcript
+            if let background, selected == background.language,
+               let result = try? await background.complete(samples) {
+                tail = result
+            } else {
+                try Task.checkCancellation()
+                tail = try transcribe(samples, language: selected, reusing: model)
+            }
+            return Transcript(text: joined(completed, tail.text), language: selected)
+        } catch SpeechError.noSpeech where !completed.isEmpty {
+            return Transcript(text: completed, language: priorLanguage ?? language)
         }
-        try Task.checkCancellation()
-        return try transcribe(samples, language: selected, reusing: model)
     }
+
+    /// The release path stays file-only for monolingual audio. Use the same
+    /// confirmed-turn routing as Live if separate spans suggest a switch.
+    func finalRecording(_ samples: [Float], language: Language) async throws -> Transcript {
+        if language == .automatic, samples.count >= Self.sampleRate * 2 {
+            var first: Language?
+            let step = Self.sampleRate * 2
+            for start in stride(from: 0, to: samples.count, by: step) {
+                try Task.checkCancellation()
+                let end = min(start + step, samples.count)
+                guard end - start >= Self.sampleRate,
+                      let guess = try? detect(in: Array(samples[start..<end])), guess.confidence >= 0.8 else { continue }
+                if let first, first != guess.language {
+                    let input = AsyncStream<[Float]> { output in
+                        for i in stride(from: 0, to: samples.count, by: 1024) {
+                            output.yield(Array(samples[i..<min(i + 1024, samples.count)]))
+                        }
+                        output.finish()
+                    }
+                    return try await listen(to: input, language: language, reviseOnRelease: true) { _ in }
+                }
+                first = guess.language
+            }
+        }
+        return try transcribe(samples, language: language)
+    }
+}
+
+private func joined(_ prefix: String, _ suffix: String) -> String {
+    if prefix.isEmpty { return suffix }
+    return suffix.isEmpty ? prefix : prefix + " " + suffix
 }
