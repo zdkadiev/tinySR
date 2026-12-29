@@ -1,0 +1,21 @@
+{
+  "words": "Kubernetes Grafana Prometheus PostgreSQL Terraform GitHub SwiftUI WebKit TinySR ClickHouse Redis Docker Xcode TestFlight Контур Яндекс Жуковский Долгопрудный Мещерский Сокольники Таганская",
+  "phrases": {
+    "en": [
+      "Open Grafana and check the Prometheus metrics.",
+      "Please restart Kubernetes and update Terraform.",
+      "Move the PostgreSQL database to Docker and check Redis.",
+      "Check the GitHub project in Xcode and run TestFlight.",
+      "We use SwiftUI and WebKit in the new application.",
+      "Compare ClickHouse with PostgreSQL before the release."
+    ],
+    "ru": [
+      "Открой графики в Grafana и проверь Prometheus.",
+      "Перезапусти Kubernetes и проверь настройки Docker.",
+      "Нам нужно перенести данные из PostgreSQL в ClickHouse.",
+      "Сначала поедем в Жуковский, а потом в Долгопрудный.",
+      "Проверь, как работает Яндекс и Контур.",
+      "Следующая станция Таганская, затем Сокольники."
+    ]
+  }
+}
