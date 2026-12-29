@@ -8,9 +8,11 @@ To install this specific build, quit KeyMic and run `Tools/install.sh --coreml`.
 
 - `build_bridge.py` copies the pinned TinyASR source into `.build/encoder/static` and adds a synchronous full-context callback. It also keeps the audio after a confirmed sentence available for another pass if the next word starts over 800 ms later. Cutting halfway through a missed phrase could otherwise discard its first words.
 - Append-only previews compare four candidate transcriptions for short passages. At four seconds of audio beyond the replayed left context, they keep two candidates to reduce repeated CPU work. End-of-speech and finish passes keep four. Revisable fields keep their greedy previews.
-- `weights.py` unpacks the TZF3 quantized weights. `encoder.py` implements the acoustic encoder in the Core ML intermediate language. The model accepts a 1607 × 80 feature matrix, a three-element language vector and the valid row count after the front end. Masks, repeated last rows and convolution edge weights preserve variable input lengths. The output holds up to 400 × 512 values.
+- `preview.rs` keeps up to 512 predictor states per session. A state is reusable only for the same complete token history. For two-candidate previews, the duration-aware decoder saves pending hypotheses before the last 64 speech frames (2.56 seconds). It resumes only if the previous source-frame prefix still matches. Every fifth reuse opportunity starts from scratch. This is an approximation because new speech can change earlier encoder outputs. Final passes bypass the cache.
+- Each partial includes the lowest token probability for each open word. When both passes score at least 0.95, the terminal can publish with one word of context even if the timestamps moved slightly. This score is a heuristic. Text, spacing and the 320 ms outer timing limit must still agree. Missing scores use the timing rules.
+- `weights.py` unpacks the TZF3 quantized weights. `encoder.py` implements the acoustic encoder in the Core ML intermediate language. On macOS 15 or later the build exports two functions with shared weights, for 1007 and 1607 feature rows. A macOS 14 build uses the longer window alone. Each function accepts a padded feature matrix with 80 columns, a three-element language vector and the valid row count after the front end. Masks, repeated last rows and convolution edge weights preserve variable input lengths. The output holds up to 400 × 512 values.
 - `GPU.swift` warms up the FP16 model in the background. Core ML chooses the compute device for each operation with CPU and GPU enabled. The Swift callback accepts 320–1607 feature rows and checks output shape and finiteness. Rust retains streaming state and performs detection and token search. It handles windows outside that range, startup and prediction failures. The CLI waits for warmup. Set `KEYMIC_GPU_TRACE=1` for per-call feature counts on stderr.
-- The GPU app carries both the original pack and a compiled encoder. This costs about 116 MiB of extra disk space. The encoder stays loaded between dictations.
+- The GPU app carries both the original pack and a compiled encoder. This costs about 119 MiB of extra disk space. Both functions remain loaded between dictations. The second function increases peak memory even though its weights share disk space.
 
 ## Verification
 
@@ -21,8 +23,10 @@ After that build, additional checks are available.
 ```sh
 .build/encoder/venv/bin/python Tools/CoreML/benchmark.py --long
 .build/encoder/venv/bin/python Tools/CoreML/benchmark.py --varied
+.build/encoder/venv/bin/python Tools/CoreML/benchmark.py --holdout
 .build/encoder/venv/bin/python Tools/CoreML/benchmark.py --revise
+cargo test --manifest-path .build/encoder/static/Cargo.toml --offline --lib --features c-api preview_tests
 .build/encoder/venv/bin/python Tools/CoreML/activity.py
 ```
 
-The long test combines the English prompts twice in one session. The varied test covers slower and faster voices, repetitions and corrections. The revision test allows live text changes and runs final file recognition. JSON lines under `.build/encoder` contain synthetic transcripts, timings, peak process memory and Core ML call counts. The activity test compares Core ML CPU-only and GPU-enabled execution on identical synthetic features. Its GPU utilization samples are machine-wide.
+The long test combines the English prompts twice in one session. The varied test covers slower and faster voices, repetitions and corrections. The holdout suite uses six separate prompts at two more speaking rates. The revision test allows live text changes and runs final file recognition. JSON lines under `.build/encoder` contain synthetic transcripts, timings, peak process memory and Core ML call counts. The activity test compares Core ML CPU-only and GPU-enabled execution on identical synthetic features. Its GPU utilization samples are machine-wide.

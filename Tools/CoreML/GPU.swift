@@ -7,10 +7,14 @@ import Metal
 final class GPUEncoder: @unchecked Sendable {
     private static let shared = GPUEncoder()
     private let lock = NSLock()
-    private var model: MLModel?
+    private enum Window: Int {
+        case short = 1007, full = 1607
+
+        var outputRows: Int { (rawValue - 7) / 4 }
+    }
+    private var models: [Window: MLModel] = [:]
     private var predictions = 0
     private let trace = ProcessInfo.processInfo.environment["KEYMIC_GPU_TRACE"] == "1"
-    private static let capacity = 1607
 
     static var count: Int { shared.lock.withLock { shared.predictions } }
 
@@ -24,50 +28,57 @@ final class GPUEncoder: @unchecked Sendable {
     }
 
     private func load(_ folder: URL) {
+        let url = folder.appendingPathComponent("Encoder.mlmodelc")
+        // Publish each function only after its first Metal prediction.
+        // Dictation can start while Core ML prepares the other window.
+        warm(.full, from: url)
+        keymic_set_encoder { language, input, frames, output, rows in
+            guard let input, let output, (320...Window.full.rawValue).contains(frames),
+                  (0..<3).contains(language), rows == ((frames - 7) / 2 + 1) / 2 else { return 0 }
+            return autoreleasepool {
+                GPUEncoder.shared.encode(language, input, frames, output, rows)
+            }
+        }
+        if #available(macOS 15, *) { warm(.short, from: url) }
+    }
+
+    private func warm(_ window: Window, from url: URL) {
         do {
             let config = MLModelConfiguration()
             config.computeUnits = .cpuAndGPU
-            let url = folder.appendingPathComponent("Encoder.mlmodelc")
-            let compiled = try MLModel(contentsOf: url, configuration: config)
-            // Core ML can compile Metal kernels on the first prediction. Keep
-            // this work off the capture path and use Rust until it finishes.
-            let silence = [Float](repeating: 0, count: Self.capacity * 80)
-            var output = [Float](repeating: 0, count: 400 * 512)
-            guard try predict(compiled, 0, silence, Self.capacity, &output, 400) else { return }
-            lock.withLock { model = compiled }
-            keymic_set_encoder { language, input, frames, output, rows in
-                guard let input, let output, (320...GPUEncoder.capacity).contains(frames),
-                      (0..<3).contains(language), rows == ((frames - 7) / 2 + 1) / 2 else { return 0 }
-                return autoreleasepool {
-                    GPUEncoder.shared.encode(language, input, frames, output, rows)
-                }
-            }
+            if #available(macOS 15, *), window == .short { config.functionName = "short" }
+            let model = try MLModel(contentsOf: url, configuration: config)
+            let silence = [Float](repeating: 0, count: window.rawValue * 80)
+            var output = [Float](repeating: 0, count: window.outputRows * 512)
+            guard try predict(model, window, 0, silence, window.rawValue, &output, window.outputRows) else { return }
+            lock.withLock { models[window] = model }
         } catch {
-            NSLog("KeyMic using CPU after Core ML startup failure: %@", error.localizedDescription)
+            NSLog("KeyMic Core ML startup failed for %d frames: %@", window.rawValue, error.localizedDescription)
         }
     }
 
     private func encode(_ lang: Int, _ input: UnsafePointer<Float>, _ frames: Int,
                         _ output: UnsafeMutablePointer<Float>, _ rows: Int) -> Int32 {
         lock.withLock {
-            guard let model else { return 0 }
+            let window: Window = frames <= Window.short.rawValue && models[.short] != nil ? .short : .full
+            guard let model = models[window] else { return 0 }
             do {
-                if try predict(model, lang, input, frames, output, rows) {
+                if try predict(model, window, lang, input, frames, output, rows) {
                     predictions += 1
-                    if trace { NSLog("Core ML encoded %d frames", frames) }
+                    if trace { NSLog("Core ML encoded %d frames using %d", frames, window.rawValue) }
                     return 1
                 }
             } catch {
                 NSLog("KeyMic Core ML prediction failed: %@", error.localizedDescription)
             }
-            self.model = nil
+            models[window] = nil
             return 0
         }
     }
 
-    private func predict(_ model: MLModel, _ lang: Int, _ input: UnsafePointer<Float>, _ frames: Int,
+    private func predict(_ model: MLModel, _ window: Window, _ lang: Int, _ input: UnsafePointer<Float>, _ frames: Int,
                          _ output: UnsafeMutablePointer<Float>, _ rows: Int) throws -> Bool {
-        let features = try MLMultiArray(shape: [NSNumber(value: Self.capacity), 80], dataType: .float32)
+        let features = try MLMultiArray(shape: [NSNumber(value: window.rawValue), 80], dataType: .float32)
         let copied = features.withUnsafeMutableBufferPointer(ofType: Float.self) { buffer, strides in
             guard strides == [80, 1], let base = buffer.baseAddress else { return false }
             base.update(from: input, count: frames * 80)
@@ -84,7 +95,7 @@ final class GPUEncoder: @unchecked Sendable {
         ])
         let result = try model.prediction(from: data)
         guard let encoded = result.featureValue(for: "encoded")?.multiArrayValue,
-              encoded.dataType == .float32, encoded.shape == [400, 512],
+              encoded.dataType == .float32, encoded.shape == [NSNumber(value: window.outputRows), 512],
               encoded.strides == [512, 1] else { return false }
         return encoded.withUnsafeBufferPointer(ofType: Float.self) { buffer in
             let length = rows * 512

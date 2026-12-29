@@ -123,3 +123,42 @@ private func recognitionEvent(_ tokens: [String], from: Int = 0, commit: Bool = 
     _ = try stream.consume(Data(first.utf8))
     #expect(try stream.consume(recognitionEvent(["Just", "a", "minute"])) == nil)
 }
+
+private func scoredPreview(_ text: String, scores: [Double], shift: Double = 0) throws -> Data {
+    let words: [[String: Any]] = text.split(separator: " ").enumerated().map { index, token in
+        let start = Double(index) * 0.4 + shift
+        return ["text": String(token), "start": start, "end": start + 0.4]
+    }
+    let event: [String: Any] = ["type": "partial", "open": words, "scores": scores]
+    return try JSONSerialization.data(withJSONObject: [event])
+}
+
+@Test func confidentWordsCanAdvanceDespiteMinorTimingDrift() throws {
+    var stream = LiveWords(appendOnly: true)
+    _ = try stream.consume(scoredPreview("One two three", scores: [0.95, 1, 0.2]))
+    let next = try scoredPreview("One two four", scores: [1, 0.98, 0.1], shift: 0.16)
+    #expect(try stream.consume(next)?.committed == "One two")
+    // Scores for the already published prefix must not gate the next words.
+    _ = try stream.consume(scoredPreview("One two four five six", scores: [0, 0, 1, 1, 0]))
+    let last = try scoredPreview("One two four five seven", scores: [0, 0, 1, 1, 0], shift: 0.16)
+    #expect(try stream.consume(last)?.committed == "One two four five")
+}
+
+@Test func earlyPublicationRequiresValidScoresInBothPasses() throws {
+    for scores: [Double] in [[0.94, 1, 1], [1, 1], [1.01, 1, 1], []] {
+        for firstIsWeak in [true, false] {
+            var stream = LiveWords(appendOnly: true)
+            _ = try stream.consume(scoredPreview("One two three", scores: firstIsWeak ? scores : [1, 1, 1]))
+            let next = try scoredPreview("One two four", scores: firstIsWeak ? [1, 1, 1] : scores, shift: 0.16)
+            #expect(try stream.consume(next) == nil)
+        }
+    }
+}
+
+@Test func confidenceCannotOverrideDisagreementOrLargeTimingShifts() throws {
+    for (text, shift) in [("One too three", 0.0), ("One two three", 0.4), ("One two three", 0.0)] {
+        var stream = LiveWords(appendOnly: true)
+        _ = try stream.consume(scoredPreview("One two three", scores: [1, 1, 1]))
+        #expect(try stream.consume(scoredPreview(text, scores: [1, 1, 1], shift: shift)) == nil)
+    }
+}

@@ -14,15 +14,20 @@ private struct LivePhrases {
     typealias Word = WordStream.Word
     private var previous: [Word] = []
     private var lastSent: Word?
+    private var previousScores: [Float] = []
 
-    mutating func preview(_ open: [Word]) -> [Word] {
+    mutating func preview(_ open: [Word], scores: [Float]) -> [Word] {
         // Changes to the speculative stream tail alone are not new evidence.
         guard open != previous else { return [] }
-        defer { previous = open }
+        defer {
+            previous = open
+            previousScores = scores
+        }
         let current = remaining(open)
         let prior = remaining(previous)
         // A terminal cannot revise text. Keep one word of context while
-        // both passes agree closely, or three once a boundary moves.
+        // timing or token scores are stable. Otherwise keep three.
+        let scored = scores.count == open.count && previousScores.count == previous.count
         var count = 0
         var stable = true
         for (word, earlier) in zip(current, prior) {
@@ -35,9 +40,15 @@ private struct LivePhrases {
                !recent.contains(where: { normalized($0) == normalized(word) }) {
                 // TinyASR timestamps advance in 40 ms frames. Allow two
                 // frames of jitter in either edge and in the duration.
-                stable = stable && count + 1 < prior.count
+                let aligned = count + 1 < prior.count
                     && abs(start - oldStart) < 0.1 && abs(end - oldEnd) < 0.1
                     && abs((end - start) - (oldEnd - oldStart)) < 0.1
+                // Each score is the weakest token in a word. Slice indices
+                // still refer to the full pass, including already sent words.
+                let confident = scored
+                    && (0.95...1).contains(scores[current.startIndex + count])
+                    && (0.95...1).contains(previousScores[prior.startIndex + count])
+                stable = stable && (aligned || confident)
             } else {
                 stable = false
             }
@@ -53,6 +64,7 @@ private struct LivePhrases {
     mutating func commit(_ words: [Word]) -> [Word] {
         let rest = remaining(words)
         previous = []
+        previousScores = []
         if let end = lastSent?.end, let committedEnd = words.last?.end, committedEnd >= end - 0.12 {
             lastSent = nil
         }
@@ -95,6 +107,7 @@ struct LiveWords {
         let words: [WordStream.Word]?
         let open: [WordStream.Word]?
         let tail: [WordStream.Word]?
+        let scores: [Float]?
     }
 
     private var phrases: LivePhrases?
@@ -121,7 +134,7 @@ struct LiveWords {
                 next = LiveText(committed: text, visible: text)
             case .partial:
                 let open = event.open ?? []
-                if let phrase = phrases?.preview(open) {
+                if let phrase = phrases?.preview(open, scores: event.scores ?? []) {
                     if !phrase.isEmpty {
                         confirmed.append(phrase)
                         let text = confirmed.singleLine

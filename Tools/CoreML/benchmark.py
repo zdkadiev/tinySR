@@ -11,7 +11,15 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / ".build/encoder"
 MODELS = ROOT / "dist/gpu/KeyMic.app/Contents/Resources/Models"
 PHRASES = json.loads(Path(__file__).with_name("phrases.json").read_text())
-RATES = {"full": 165, "other": 186, "long": 165, "slow": 140, "fast": 205}
+RATES = {
+    "full": 165,
+    "other": 186,
+    "long": 165,
+    "slow": 140,
+    "fast": 205,
+    "notes": 152,
+    "directions": 193,
+}
 VOICES = {"en": "Samantha", "ru": "Milena", "uk": "Lesya"}
 
 
@@ -46,11 +54,10 @@ def synthesize(group, code, text, rate):
 
 
 def run(mode, clips, revise):
-    name = (
-        ("long-" if "long" in PHRASES else "varied-" if "slow" in PHRASES else "")
-        + mode
-        + ("-revise" if revise else "-append")
+    label = {"long": "long-", "slow": "varied-", "notes": "holdout-"}.get(
+        next(iter(PHRASES)), ""
     )
+    name = label + mode + ("-revise" if revise else "-append")
     log = OUT / (name + ".jsonl")
     with log.open("w") as f:
         subprocess.run(
@@ -96,6 +103,7 @@ if __name__ == "__main__":
     suite = parser.add_mutually_exclusive_group()
     suite.add_argument("--long", action="store_true")
     suite.add_argument("--varied", action="store_true")
+    suite.add_argument("--holdout", action="store_true")
     args = parser.parse_args()
     if args.long:
         PHRASES = {
@@ -105,6 +113,8 @@ if __name__ == "__main__":
         }
     else:
         groups = ("slow", "fast") if args.varied else ("full", "other")
+        if args.holdout:
+            groups = ("notes", "directions")
         PHRASES = {g: PHRASES[g] for g in groups}
     clips = [
         synthesize(g, l, t, RATES[g])

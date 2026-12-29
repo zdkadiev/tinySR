@@ -30,6 +30,19 @@ def replace(file, anchor, replacement):
     path.write_text(s.replace(anchor, replacement))
 
 
+# In TinyASR's ARM matrix kernel the first row starts at zero even for
+# nonzero column tiles. Subtract the tile origin only after adding j0,
+# matching the single-panel path and avoiding debug integer underflow.
+replace(
+    "kernels.rs",
+    "let o0 = (2 * p0 - r0) * stride - c0;",
+    "let o0 = (2 * p0 - r0) * stride;",
+)
+replace(
+    "kernels.rs", "assert!(o0 + j0 + (2 * pairs", "assert!(o0 + j0 - c0 + (2 * pairs"
+)
+replace("kernels.rs", "out[o0 + j0..]", "out[o0 + j0 - c0..]")
+
 signature = "    pub fn encode_full(&self, feats: &[f32], t: usize, lang: usize) -> (Vec<f32>, usize) {"
 replace(
     "model.rs",
@@ -70,6 +83,103 @@ replace(
             let cut = if ws[j + 1].t - ws[j].te > 0.8 { end } else { at(j) };
             self.freeze(j + 1, cut, SR);""",
 )
+
+# Only live beam previews use the session cache. Final passes, context
+# biasing, greedy previews and file recognition keep their original paths.
+with (out / "src/model.rs").open("a") as f:
+    f.write("\n" + Path(__file__).with_name("preview.rs").read_text())
+
+replace(
+    "session.rs",
+    "    stoks: Vec<Token>,",
+    "    preview: crate::model::PreviewCache,\n    stoks: Vec<Token>,",
+)
+replace(
+    "session.rs",
+    "            stoks: Vec::new(),",
+    "            preview: Default::default(),\n            stoks: Vec::new(),",
+)
+replace(
+    "session.rs",
+    "        let tk = self.m.asr.full(&x, self.lang, beam, true, self.ctx_graph.as_ref());",
+    """        let tk = if !final_pass && beam > 1 && self.ctx_graph.is_none() {
+            self.m.asr.preview(&x, self.lang, beam, &map, &mut self.preview)
+        } else {
+            self.preview = Default::default();
+            self.m.asr.full(&x, self.lang, beam, true, self.ctx_graph.as_ref())
+        };""",
+)
+
+replace(
+    "model.rs",
+    "self.beam_tdt(dur, enc, te, lang, beam, ctx);",
+    "self.beam_tdt(dur, enc, te, lang, beam, ctx, None);",
+)
+replace(
+    "model.rs",
+    """        ctx: Option<&crate::context::ContextGraph>,
+    ) -> Vec<Token> {
+        let ep = self.joiner.enc.apply(enc, t);""",
+    """        ctx: Option<&crate::context::ContextGraph>,
+        mut cache: Option<&mut PreviewCache>,
+    ) -> Vec<Token> {
+        let ep = self.joiner.enc.apply(enc, t);""",
+)
+replace(
+    "model.rs",
+    """        buckets[0] = self.start_beam(lang);
+        for i in 0..t {""",
+    """        let start = cache.as_deref_mut().map_or(0, |c| c.resume(&mut buckets));
+        if start == 0 { buckets[0] = self.start_beam(lang); }
+        for i in start..t {
+            if let Some(c) = cache.as_deref_mut() {
+                if c.cut > 0 && i == c.cut { c.save(&buckets[i..], dur.n()); }
+            }""",
+)
+replace(
+    "model.rs",
+    "                    self.advance_batch(&mut decs, &pend, &mut ihc);",
+    """                    if let Some(c) = cache.as_deref_mut() {
+                        c.advance(self, &mut decs, &pend, &mut ihc);
+                    } else {
+                        self.advance_batch(&mut decs, &pend, &mut ihc);
+                    }""",
+)
+
+# Report the weakest token score in each complete word of a live preview.
+# The separate speculative tail has no influence on early publication.
+replace("text.rs", "last.lp = k.logp;", "last.lp = last.lp.min(k.logp);")
+replace(
+    "text.rs", "log-probability of the last\n/// token", "minimum token log-probability"
+)
+replace(
+    "lib.rs",
+    "Partial { open: Vec<Word>, tail: Vec<Word> },",
+    "Partial { open: Vec<Word>, tail: Vec<Word>, scores: Vec<f32> },",
+)
+replace(
+    "session.rs",
+    "            self.ev.push(Event::Partial { open, tail });",
+    """            let scores = self.open.iter().map(|w| w.lp.exp()).collect();
+            self.ev.push(Event::Partial { open, tail, scores });""",
+)
+replace(
+    "ffi.rs",
+    "Event::Partial { open, tail } => {",
+    "Event::Partial { open, tail, scores } => {",
+)
+replace(
+    "ffi.rs",
+    "words(open, &mut o);",
+    r"""words(open, &mut o);
+                o.push_str(",\"scores\":[");
+                for (i, score) in scores.iter().enumerate() {
+                    if i > 0 { o.push(','); }
+                    push_fixed(&mut o, *score, 3);
+                }
+                o.push(']');""",
+)
+
 
 subprocess.run(
     [

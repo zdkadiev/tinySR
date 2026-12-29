@@ -1,6 +1,9 @@
-"""Generate one padded Core ML model. Rust supplies log-mel features and language."""
+"""Compile two input sizes with shared weights where Core ML supports it."""
 
+import platform
 from collections import Counter
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import coremltools as ct
 from coremltools.converters.mil import Builder as mb
@@ -12,12 +15,13 @@ from weights import ROOT
 
 PACKAGE = ROOT / ".build/encoder/Encoder.mlpackage"
 CAPACITY = 1607
+SHORT_CAPACITY = 1007
 
 
-def export():
+def export(capacity, destination):
     encoder = Encoder(CoreML())
     specs = [
-        mb.TensorSpec(shape=(CAPACITY, 80)),
+        mb.TensorSpec(shape=(capacity, 80)),
         mb.TensorSpec(shape=(1, 3)),
         mb.TensorSpec(shape=(1,), dtype=types.int32),
     ]
@@ -34,8 +38,23 @@ def export():
         skip_model_load=True,
         compute_precision=ct.precision.FLOAT16,
     )
+    model.save(str(destination))
+
+
+def build():
     PACKAGE.parent.mkdir(parents=True, exist_ok=True)
-    model.save(str(PACKAGE))
+    if int(platform.mac_ver()[0].split(".")[0]) < 15:
+        export(CAPACITY, PACKAGE)
+        return
+    with TemporaryDirectory(dir=PACKAGE.parent) as tmp:
+        full = Path(tmp) / "Full.mlpackage"
+        short = Path(tmp) / "Short.mlpackage"
+        export(CAPACITY, full)
+        export(SHORT_CAPACITY, short)
+        spec = ct.utils.MultiFunctionDescriptor(str(full))
+        spec.add_function(str(short), "main", "short")
+        spec.default_function_name = "main"
+        ct.utils.save_multifunction(spec, str(PACKAGE))
 
 
 def devices():
@@ -53,5 +72,5 @@ def devices():
 
 
 if __name__ == "__main__":
-    export()
+    build()
     devices()

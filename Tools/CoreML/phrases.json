@@ -18,5 +18,15 @@
     "en": "I think I think we should start again because the first part of the message was missing and the last part was repeated twice. Now read it back to me.",
     "ru": "Сначала открой настройки и проверь микрофон а потом снова открой настройки и выбери другой язык. После этого напиши мне как всё работает и сколько времени занимает запись.",
     "uk": "Я хочу щоб кожне слово було на своєму місці навіть коли я говорю дуже швидко і кілька разів повторюю одну й ту саму фразу. Чи можна перевірити це зараз?"
+  },
+  "notes": {
+    "en": "Leave the blue folder on my desk and take the green one to the meeting. Before you leave, make sure the side door closes properly. It was open again this morning.",
+    "ru": "Мне кажется что в этом месте лучше сделать небольшую паузу и перечитать последнее предложение. Если всё понятно то давай перейдём к следующей части нашего разговора.",
+    "uk": "Спочатку я хотіла замовити квитки на середу але потім вирішила зачекати до ранку. Подивися будь ласка чи залишилися вільні місця біля вікна."
+  },
+  "directions": {
+    "en": "Turn right at the end of the road and keep going until you see a small bridge. Do not cross the bridge. Turn left just before it and look for a white house with a wooden gate.",
+    "ru": "Я сказал что приеду после обеда но на самом деле я смогу приехать только вечером. Не жди меня на улице я позвоню когда буду рядом с твоим домом.",
+    "uk": "Завтра вранці ми спочатку підемо до магазину а потім зайдемо до бібліотеки щоб повернути книжки. Якщо почнеться дощ ми можемо відкласти прогулянку до вечора."
   }
 }
