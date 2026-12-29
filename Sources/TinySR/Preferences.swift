@@ -76,6 +76,8 @@ final class SettingsPanel: NSViewController {
     private var inputMonitor: Any?
     private var pendingClick: PendingClick?
     private var panelError: String?
+    var onCorrection: (() -> Void)?
+    private let correction = NSButton()
     var onAdvanced: (() -> Void)?
     var onRecordShortcut: (() -> Void)?
     var onRegister: ((Shortcut) throws -> Void)?
@@ -204,6 +206,9 @@ final class SettingsPanel: NSViewController {
         divide()
         let quit = NSButton()
         button(quit, title: "Quit", action: #selector(quitApp))
+        button(correction, title: "Remember correction…", action: #selector(remember))
+        correction.isEnabled = false
+        row([correction, spacer()])
         let advanced = NSButton()
         button(advanced, title: "Advanced…", action: #selector(openAdvanced))
         row([advanced, spacer(), quit])
@@ -388,6 +393,9 @@ final class SettingsPanel: NSViewController {
             NSWorkspace.shared.open(url)
         }
     }
+
+    func enableCorrection(_ enabled: Bool) { correction.isEnabled = enabled }
+    @objc private func remember() { onCorrection?() }
 
     @objc private func openAdvanced() { onAdvanced?() }
 

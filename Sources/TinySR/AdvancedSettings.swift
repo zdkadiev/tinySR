@@ -61,6 +61,11 @@ private struct ProfileEditor: View {
                     newBundle = ""
                 }.disabled(!newBundle.contains("."))
             }
+            Picker("Technical formatting", selection: profile.technical) {
+                Text("Inherit").tag(nil as Bool?)
+                Text("Off").tag(false as Bool?)
+                Text("On").tag(true as Bool?)
+            }
             Picker("Terminal output", selection: profile.finishedPhrases) {
                 Text("Inherit").tag(nil as Bool?)
                 Text("Live").tag(false as Bool?)
@@ -78,6 +83,7 @@ private struct ProfileEditor: View {
                 ForEach(profile.terms) { entry in
                     HStack {
                         Toggle("Enabled", isOn: entry.enabled).labelsHidden()
+                        TextField("Spoken (optional)", text: entry.spoken)
                         TextField("Term or phrase", text: entry.term)
                         Button(role: .destructive) {
                             let id = entry.wrappedValue.id
@@ -107,5 +113,43 @@ private struct ProfileEditor: View {
             Stepper("\(label) \(binding.wrappedValue, specifier: "%.1f")", value: binding, in: 0.1...3, step: 0.1)
             Button("Reset") { value.wrappedValue = nil }.disabled(value.wrappedValue == nil)
         }
+    }
+}
+
+extension AdvancedSettings {
+    func remember(_ phrase: InsertedPhrase, settings: Preferences) throws {
+        let prompt = NSAlert()
+        prompt.messageText = "Remember correction"
+        prompt.informativeText = "Edit the spoken phrase and its replacement. Only this pair will be saved."
+        prompt.addButton(withTitle: "Save")
+        prompt.addButton(withTitle: "Cancel")
+        let spoken = NSTextField(string: phrase.text)
+        let replacement = NSTextField(string: phrase.text)
+        let scope = NSPopUpButton()
+        scope.addItem(withTitle: "Default dictionary")
+        if let bundle = phrase.destination.bundleID { scope.addItem(withTitle: bundle) }
+        let form = NSStackView(views: [NSTextField(labelWithString: "Spoken"), spoken,
+                                       NSTextField(labelWithString: "Replace with"), replacement, scope])
+        form.orientation = .vertical
+        form.alignment = .leading
+        for field in [spoken, replacement] {
+            field.widthAnchor.constraint(equalToConstant: 360).isActive = true
+            field.maximumNumberOfLines = 1
+        }
+        form.setFrameSize(form.fittingSize)
+        prompt.accessoryView = form
+        prompt.window.initialFirstResponder = replacement
+        guard prompt.runModal() == .alertFirstButtonReturn else { return }
+        let source = spoken.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = replacement.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !source.isEmpty, !target.isEmpty, source != target else { return }
+        let entry = VocabularyEntry(term: target, spoken: source)
+        var profiles = settings.profiles
+        if scope.indexOfSelectedItem == 1, let bundle = phrase.destination.bundleID {
+            profiles.applications[bundle, default: AppProfile()].terms.insert(entry, at: 0)
+        } else {
+            profiles.defaults.terms.insert(entry, at: 0)
+        }
+        try settings.save(profiles)
     }
 }

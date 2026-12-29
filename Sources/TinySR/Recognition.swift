@@ -197,6 +197,7 @@ struct Recognizer: Sendable {
 final class FileDecoder: @unchecked Sendable {
     private let model: RecognitionModel
     let language: Language
+    private let profile: AppProfile
     private let file: OpaquePointer
     private var words = WordStream()
     private var offset = 0
@@ -204,6 +205,7 @@ final class FileDecoder: @unchecked Sendable {
     private var work: Task<Void, Never>?
 
     init(model: RecognitionModel, language: Language, profile: AppProfile) throws {
+        self.profile = profile
         self.model = model
         self.language = language
         var error = [CChar](repeating: 0, count: 512)
@@ -262,6 +264,6 @@ final class FileDecoder: @unchecked Sendable {
         try drain()
         let text = words.singleLine
         guard !text.isEmpty else { throw SpeechError.noSpeech }
-        return Transcript(text: text, language: language)
+        return Transcript(text: profile.formatted(text), language: language)
     }
 }

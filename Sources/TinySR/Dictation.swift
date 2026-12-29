@@ -15,6 +15,7 @@ final class Dictation {
     private var monitor: FocusMonitor?
     private var stopped = false
     var ready = false
+    private(set) var receipt: InsertedPhrase?
 
     init(capture: AudioCapture, settings: Preferences,
          recognizer: Recognizer = Recognizer(models: Bundle.main.resourceURL!.appendingPathComponent("Models"))) {
@@ -152,6 +153,7 @@ final class Dictation {
             if segment === current, let writer = segment.writer {
                 result = await writer.finish(transcript.text)
                 writer.endPasting(transcript: transcript.text)
+                receipt = await writer.receipt()
             } else if let writer = segment.writer {
                 if await writer.finishPrevious(transcript.text) != nil { failedEarlier = true }
             } else if segment === current, segment.clipboard {

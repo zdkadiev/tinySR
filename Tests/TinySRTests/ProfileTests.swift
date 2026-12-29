@@ -23,3 +23,15 @@ import Testing
     try Profiles().save(to: url)
     #expect(try Profiles.read(from: url).defaults.context.isEmpty)
 }
+
+@Test func formattingIsOptionalLiteralAndNonrecursive() {
+    var profile = AppProfile()
+    let input = "Гит статус, пи девяносто пять, сто двадцать миллисекунд, постгрес кью эль, свифт ю ай, пять процентов."
+    #expect(profile.formatted(input) == input)
+    profile.technical = true
+    #expect(profile.formatted(input) == "git status, p95, 120 мс, PostgreSQL, SwiftUI, 5%.")
+    profile.terms = [.init(term: "git", spoken: "гит"), .init(term: "SwiftUI", spoken: "гит статус"),
+                     .init(term: "NO", spoken: "SwiftUI"), .init(term: "bad\ncommand", spoken: "safe"),
+                     .init(term: "PostgreSQL"), .init(term: "$1", spoken: "price")]
+    #expect(profile.formatted("Гит статус гит агит гит_ safe postgresql price") == "SwiftUI git агит гит_ safe PostgreSQL $1")
+}

@@ -231,3 +231,28 @@ final class CaretWriter {
         return outcome
     }
 }
+
+/// Only verified insertions with an initially empty caret may survive a recording.
+struct InsertedPhrase {
+    let destination: any CaretDestination
+    let range: NSRange
+    let text: String
+
+    func verified() async -> Bool {
+        guard await destination.focused,
+              await destination.selection == NSRange(location: NSMaxRange(range), length: 0),
+              let actual = await destination.text(in: range) else { return false }
+        return actual.utf16.elementsEqual(text.utf16)
+    }
+}
+
+extension CaretWriter {
+    func receipt() async -> InsertedPhrase? {
+        guard canRevise, let anchor, !written.isEmpty, blocked == nil else { return nil }
+        await waitForPaste()
+        let phrase = InsertedPhrase(destination: destination,
+                                    range: NSRange(location: anchor.location, length: written.utf16.count),
+                                    text: written)
+        return await phrase.verified() ? phrase : nil
+    }
+}

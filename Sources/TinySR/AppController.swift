@@ -15,6 +15,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
     private var gate = ShortcutGate()
     private var awaitingAccessibility = false
+    private var lastPhrase: InsertedPhrase? {
+        didSet { panel.enableCorrection(lastPhrase != nil) }
+    }
     private var recording: Dictation?
     private var finishing: Dictation?
     private var meter: Task<Void, Never>?
@@ -41,6 +44,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
         popover.contentViewController = panel
+        panel.onCorrection = { [weak self] in
+            guard let self, let lastPhrase else { return }
+            popover.performClose(nil)
+            do { try advanced.remember(lastPhrase, settings: settings) }
+            catch { displayError(error) }
+        }
         panel.onAdvanced = { [weak self] in
             guard let self else { return }
             popover.performClose(nil)
@@ -168,6 +177,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if access == .notDetermined { panel.allowMicrophone() }
             return
         }
+        lastPhrase = nil
         let session = Dictation(capture: capture, settings: settings)
         recording = session
         setIcon("mic", title: "Starting microphone")
@@ -247,6 +257,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     return
                 }
                 try Task.checkCancellation()
+                lastPhrase = active.receipt
                 switch outcome {
                 case .inserted, .pasted:
                     indicator.success(sound: false)
@@ -298,6 +309,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func suspend() {
+        lastPhrase = nil
         discard()
         processing?.cancel()
         indicator.hide()
