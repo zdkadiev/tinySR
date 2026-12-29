@@ -162,3 +162,23 @@ private func scoredPreview(_ text: String, scores: [Double], shift: Double = 0) 
         #expect(try stream.consume(scoredPreview(text, scores: [1, 1, 1], shift: shift)) == nil)
     }
 }
+
+@Test func appendOnlyAdvancesOneStableWordAfterAnEstablishedPhrase() throws {
+    var stream = LiveWords(appendOnly: true)
+    _ = try stream.consume(recognitionEvent(["We", "can", "go"]))
+    #expect(try stream.consume(recognitionEvent(["We", "can", "go", "now"]))?.committed == "We can")
+    #expect(try stream.consume(recognitionEvent(["We", "can", "go", "home"]))?.committed == "We can go")
+    #expect(try stream.consume(recognitionEvent(["We", "can", "go", "home"])) == nil)
+    _ = try stream.consume(recognitionEvent(["We", "can", "go", "home."], commit: true))
+    #expect(stream.final == "We can go home.")
+}
+
+@Test func appendOnlyStillHoldsAnUnstableSingleWord() throws {
+    var stream = LiveWords(appendOnly: true)
+    _ = try stream.consume(recognitionEvent(["I", "will", "see"]))
+    _ = try stream.consume(recognitionEvent(["I", "will", "try", "a", "new", "way"]))
+    #expect(stream.final == "I will")
+    let next = try scoredPreview("I will try the other plan", scores: [], shift: 0.16)
+    #expect(try stream.consume(next) == nil)
+    #expect(stream.final == "I will")
+}

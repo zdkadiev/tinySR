@@ -30,6 +30,7 @@ private struct LivePhrases {
         let scored = scores.count == open.count && previousScores.count == previous.count
         var count = 0
         var stable = true
+        var canContinue = false
         for (word, earlier) in zip(current, prior) {
             guard word.text == earlier.text, word.join == earlier.join,
                   let end = word.end, let oldEnd = earlier.end,
@@ -49,13 +50,16 @@ private struct LivePhrases {
                     && (0.95...1).contains(scores[current.startIndex + count])
                     && (0.95...1).contains(previousScores[prior.startIndex + count])
                 stable = stable && (aligned || confident)
+                // Start with a phrase. Once the editor has that prefix, a
+                // stable word can follow without waiting for a second one.
+                if count == 0 { canContinue = lastSent != nil && stable }
             } else {
                 stable = false
             }
             guard current.count - count > (stable ? 1 : 3) else { break }
             count += 1
         }
-        guard count >= 2 else { return [] }
+        guard count >= 2 || (count == 1 && canContinue) else { return [] }
         let phrase = Array(current.prefix(count))
         lastSent = phrase.last
         return phrase

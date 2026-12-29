@@ -19,6 +19,7 @@ RATES = {
     "fast": 205,
     "notes": 152,
     "directions": 193,
+    "continuous": 155,
 }
 VOICES = {"en": "Samantha", "ru": "Milena", "uk": "Lesya"}
 
@@ -54,9 +55,12 @@ def synthesize(group, code, text, rate):
 
 
 def run(mode, clips, revise):
-    label = {"long": "long-", "slow": "varied-", "notes": "holdout-"}.get(
-        next(iter(PHRASES)), ""
-    )
+    label = {
+        "long": "long-",
+        "slow": "varied-",
+        "notes": "holdout-",
+        "continuous": "continuous-",
+    }.get(next(iter(PHRASES)), "")
     name = label + mode + ("-revise" if revise else "-append")
     log = OUT / (name + ".jsonl")
     with log.open("w") as f:
@@ -104,11 +108,24 @@ if __name__ == "__main__":
     suite.add_argument("--long", action="store_true")
     suite.add_argument("--varied", action="store_true")
     suite.add_argument("--holdout", action="store_true")
+    suite.add_argument("--continuous", action="store_true")
     args = parser.parse_args()
     if args.long:
         PHRASES = {
             "long": {
                 "en": " ".join([PHRASES["full"]["en"], PHRASES["other"]["en"]] * 2)
+            }
+        }
+    elif args.continuous:
+        # Keep each language talking across both Core ML window boundaries.
+        groups = ("directions", "notes", "slow")
+        PHRASES = {
+            "continuous": {
+                lang: " ".join(
+                    words(" ".join(PHRASES[g][lang] for g in groups))
+                ).capitalize()
+                + "."
+                for lang in VOICES
             }
         }
     else:

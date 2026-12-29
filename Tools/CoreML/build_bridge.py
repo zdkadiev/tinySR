@@ -55,6 +55,16 @@ replace(
         }""",
 )
 
+# KeyMic uses the greedy streaming tail only in revisable editors. For
+# append-only sessions use TinyASR's existing full-context-only path: VAD
+# drives preview refreshes and end-of-speech passes still use the full beam.
+replace(
+    "session.rs",
+    "        Ok(Session {",
+    "        let skip_stream = !opt.low_cpu;\n        Ok(Session {",
+)
+replace("session.rs", "            skip_stream: false,", "            skip_stream,")
+
 # Bound the repeated beam search on long append-only previews. Short
 # histories need the wider search to avoid losing the end of a phrase.
 # Exclude replayed context from the four seconds of new speech required.

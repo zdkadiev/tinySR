@@ -33,6 +33,21 @@ impl PreviewCache {
         self.passes += 1;
     }
 
+    // Keep an incremental pass inside the 1607-feature Core ML window.
+    // Four 40 ms frames align all downsampling stages of this Zipformer.
+    // Only trim frames the decoder will skip, retaining at least four
+    // seconds of left context before the first resumed hypothesis.
+    fn trim_frames(&self, speech_frames: usize, total_frames: usize) -> usize {
+        const WINDOW: usize = 400;
+        const CONTEXT: usize = 100;
+        const ALIGN: usize = 4;
+        if self.buckets.is_empty() || self.prefix.len() + self.buckets.len() > speech_frames {
+            return 0;
+        }
+        let excess = total_frames.saturating_sub(WINDOW).next_multiple_of(ALIGN);
+        excess.min(self.prefix.len().saturating_sub(CONTEXT) / ALIGN * ALIGN)
+    }
+
     fn resume(&mut self, buckets: &mut [Vec<Hyp>]) -> usize {
         let start = self.prefix.len();
         if self.buckets.is_empty() || start + self.buckets.len() > buckets.len() {
@@ -97,11 +112,26 @@ impl Model {
         let Some(dur) = self.dur.as_ref() else {
             return self.full(audio, lang, beam, true, None);
         };
-        let Some((enc, rows)) = self.encode_audio(audio, lang) else {
+        cache.prepare(map, beam);
+        const SAMPLES_PER_FRAME: usize = 640;
+        let trim = cache.trim_frames(map.len(), audio.len() / SAMPLES_PER_FRAME);
+        let Some((mut enc, encoded)) = self.encode_audio(&audio[trim * SAMPLES_PER_FRAME..], lang)
+        else {
             *cache = PreviewCache::default();
             return Vec::new();
         };
-        cache.prepare(map, beam);
+        let rows = encoded + trim;
+        if trim > 0 {
+            // Keep the original frame indices for TDT buckets and word times.
+            // If the checkpoint can't be restored, never decode a padded prefix.
+            if encoded == 0 || cache.prefix.len() + cache.buckets.len() > rows {
+                *cache = PreviewCache::default();
+                return self.full(audio, lang, beam, true, None);
+            }
+            let width = enc.len() / encoded;
+            enc.resize(rows * width, 0.0);
+            enc.rotate_right(trim * width);
+        }
         let tokens =
             crate::par::serial(|| self.beam_tdt(dur, &enc, rows, lang, beam, None, Some(cache)));
         cache.prefix.clear();
@@ -115,6 +145,23 @@ impl Model {
 #[cfg(test)]
 mod preview_tests {
     use super::*;
+
+    #[test]
+    fn trims_only_a_resumable_prefix_and_preserves_left_context() {
+        let map: Vec<i64> = (0..480).collect();
+        let mut cache = PreviewCache::default();
+        assert_eq!(cache.trim_frames(480, 500), 0);
+        cache.prefix = map[..331].to_vec();
+        cache.buckets = vec![vec![], vec![]];
+        cache.prepare(&map, 2);
+        assert_eq!(cache.trim_frames(480, 400), 0);
+        assert_eq!(cache.trim_frames(480, 401), 4);
+        assert_eq!(cache.trim_frames(480, 500), 100);
+        assert_eq!(cache.trim_frames(480, 650), 228);
+        assert_eq!(cache.trim_frames(332, 500), 0);
+        cache.prepare(&map[1..], 2);
+        assert_eq!(cache.trim_frames(479, 500), 0);
+    }
 
     #[test]
     fn only_resume_growing_windows_with_identical_source_frames() {
