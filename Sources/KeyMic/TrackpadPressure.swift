@@ -34,8 +34,8 @@ struct TrackpadPress {
 }
 
 /// Some foreground views never send AppKit stage 2 events. Observe the
-/// built-in trackpad's force only while this shortcut is selected. The
-/// framework is optional and its callback runs outside the main actor.
+/// built-in trackpad only during shortcut capture or while Force Click is
+/// selected. The optional framework calls back outside the main actor.
 @MainActor
 final class TrackpadPressure {
     private typealias Device = UnsafeMutableRawPointer

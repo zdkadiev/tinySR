@@ -5,7 +5,7 @@ Offline dictation for macOS. One global shortcut inserts speech into the focused
 ## First use
 
 1. Open `~/Applications/KeyMic.app`. KeyMic asks for Accessibility access at startup if it needs it. Approve access in System Settings so it can type into the focused editor. Without access, dictation goes to the clipboard.
-2. Open the waveform menu and click **Allow** beside Microphone. Choose **Auto**, 🇺🇸 English, 🇷🇺 Russian or 🇺🇦 Ukrainian. Auto detects the first speech and can correct the language at the end in editors that allow revisions. Pick a fixed language if short phrases are misidentified.
+2. Open the waveform menu and click **Allow** beside Microphone. Choose **Auto** to detect English or Russian for each recording. In editors that allow revisions, KeyMic can correct the initial choice when you finish. Select 🇺🇸 English or 🇷🇺 Russian to fix the language for short phrases.
 3. Focus an editor. The default shortcut is **⌥ Space**. In **Toggle** mode (the default), press once to start, wait for Earth to appear, then speak. Press again to finish. Select **Hold to talk** to record while holding the shortcut and finish on release. A recording stops at five minutes.
 4. Choose **Live** (the default) to type as you speak or **On Release** to insert the full transcript once recording stops. In **Toggle** mode, the second press ends the recording. **Dictation sounds** plays one tone when the microphone is ready and another when it stops.
 
@@ -15,7 +15,7 @@ Click the pencil in the waveform menu to change the shortcut. Press Escape to ca
 
 - Press a modified key, a function key (F1–F20), or two keys together. Pairs can include two ordinary keys or two modifiers. Release either key to finish in hold mode. A chosen shortcut can replace another app’s normal keyboard action.
 - Double-tap one key, including a modifier. In hold mode, keep the second press down as you speak. In toggle mode, double-tap again to finish.
-- Select **Use Force Click** for a Force Touch trackpad. Click firmly with one finger. Ease off to finish in hold mode, or lift fully before the next press in toggle mode. The active app may also perform its own Force Click action. KeyMic listens for the system pressure event and, on supported built-in trackpads, can also recognize a firm physical click directly. This fallback uses the optional macOS MultitouchSupport framework while Force Click is selected. It reads touch state and force, without storing contact data. Its thresholds may differ from the system’s second click. If unavailable, KeyMic relies on system pressure events.
+- To set **Force Click**, press firmly with one finger on a Force Touch trackpad while the shortcut field says **Listening…**. Release to save it. Ease off to finish in hold mode, or lift fully before the next press in toggle mode. The active app may also perform its own Force Click action. KeyMic listens for the system pressure event and, on supported built-in trackpads, can also recognize a firm physical click directly. This fallback uses the optional macOS MultitouchSupport framework while recording a shortcut or using Force Click. It reads touch state and force, without storing contact data. Its thresholds may differ from the system’s second click. If unavailable, KeyMic relies on system pressure events.
 
 KeyMic registers conventional hotkeys with macOS. For paired keys and double taps, it uses an Accessibility-authorized event tap only while that shortcut is selected. Left and right modifiers are distinct for these gestures. Press the keys within 350 ms. KeyMic briefly defers a possible matching ordinary key and forwards it if the gesture misses. Choose modifiers to avoid delaying ordinary typing. KeyMic doesn't save keystrokes.
 
@@ -93,7 +93,7 @@ To use an existing copy of the exact model during a build, run `KEYMIC_MODEL="$H
 - `make benchmark-indicator` compares the original indicator from `50df13e` with the current renderer, then samples display pacing. See the [M4 Pro measurements](Docs/Living-Sun.md). The benchmark needs Git history and a visible display. Set `SAMPLE_SECONDS` to change the default eight seconds per state.
 - `Tools/benchmark-indicator.sh --hidden` checks for leftover animations and measures 20 seconds of hidden renderer activity with LLVM coverage counters.
 - `make stress-indicator` exercises real recognition on synthesized speech, a private text view and pasteboard, delayed Accessibility work, and 80 rapid restarts. Add `STRESS_ARGS=--microphone` to start and immediately stop the actual input six times if already authorized. The test discards the captured samples.
-- To transcribe a local audio file of up to five minutes, run `~/Applications/KeyMic.app/Contents/MacOS/KeyMic --transcribe "file.wav" auto`. Language choices are `auto`, `en`, `ru`, and `uk`.
+- To transcribe a local audio file of up to five minutes, run `~/Applications/KeyMic.app/Contents/MacOS/KeyMic --transcribe "file.wav" auto`. Language choices are `auto`, `en`, and `ru`.
 
 For a live check, put the caret between two words in TextEdit. Dictate a sentence and verify interim edits before finishing, with the original surrounding text intact. Try canceling, moving the caret, and switching to another editor before finishing. The other editor should stay unchanged.
 

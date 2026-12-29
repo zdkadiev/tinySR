@@ -22,7 +22,10 @@ check_language() {
 }
 check_language en Samantha "Please open the project and run all the tests before the next release." project
 check_language ru Milena "Привет, как дела? Проверь, пожалуйста, последние изменения в проекте и запусти все тесты." проект
-check_language uk Lesya "Добрий ранок, як справи? Будь ласка, перевір останні зміни в проєкті та запусти всі тести." ранок
+if "$binary" --transcribe "$dir/ru.wav" uk >/dev/null 2>&1; then
+    echo "Unsupported language unexpectedly accepted" >&2
+    exit 1
+fi
 if "$binary" --transcribe "$dir/missing.wav" >/dev/null 2>&1; then
     echo "Missing file unexpectedly accepted" >&2
     exit 1
@@ -31,5 +34,5 @@ echo "Native transcription and bundle checks passed."
 if [[ "${1:-}" == --measure ]]; then
     swiftc -parse-as-library -O -swift-version 6 -I Sources/CTinyASR -L .deps/tinyasr/target/release \
         Sources/KeyMic/{Audio,Recognition,SpeechAnalyzer,Indicator/SpeechLevels}.swift Tools/Measure.swift -o "$dir/measure"
-    "$dir/measure" "$app/Contents/Resources/Models" "$dir"/{en,ru,uk}.wav
+    "$dir/measure" "$app/Contents/Resources/Models" "$dir"/{en,ru}.wav
 fi

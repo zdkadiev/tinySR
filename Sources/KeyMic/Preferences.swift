@@ -23,7 +23,11 @@ final class Preferences {
             ?? .initial
         mode = store.string(forKey: "mode").flatMap(PressMode.init(rawValue:)) ?? .toggle
         output = store.string(forKey: "outputTiming").flatMap(OutputTiming.init(rawValue:)) ?? .live
-        language = store.string(forKey: "language").flatMap(Language.init(rawValue:)) ?? .automatic
+        let savedLanguage = store.string(forKey: "language")
+        language = savedLanguage.flatMap(Language.init(rawValue:)) ?? .automatic
+        if let savedLanguage, savedLanguage != language.rawValue {
+            store.set(language.rawValue, forKey: "language")
+        }
         dictationSounds = store.object(forKey: "dictationSounds") as? Bool
             ?? store.object(forKey: "completionSound") as? Bool ?? true
     }
@@ -31,23 +35,25 @@ final class Preferences {
 
 @MainActor
 final class SettingsPanel: NSViewController {
+    private enum PendingClick { case light, forceClick, cancelled }
+
     private let settings: Preferences
     private let stack = NSStackView()
     private let shortcut = NSButton()
-    private let forceClick = NSButton()
-    private let help = NSTextField(labelWithString: "")
+    private let errorLabel = NSTextField(labelWithString: "")
     private let sound = NSSwitch()
     private let mode = NSSegmentedControl(labels: ["Hold to talk", "Toggle"],
                                         trackingMode: .selectOne, target: nil, action: nil)
     private let output = NSSegmentedControl(labels: ["Live", "On Release"],
                                             trackingMode: .selectOne, target: nil, action: nil)
-    private let languages = NSSegmentedControl(labels: ["Auto", "🇺🇸", "🇷🇺", "🇺🇦"],
+    private let languages = NSSegmentedControl(labels: ["Auto", "🇺🇸", "🇷🇺"],
                                                trackingMode: .selectOne, target: nil, action: nil)
     private let microphone = PermissionControl()
     private let insertion = PermissionControl()
     private var recorder = ShortcutRecorder()
     private var timeout: Task<Void, Never>?
-    private var keyMonitor: Any?
+    private var inputMonitor: Any?
+    private var pendingClick: PendingClick?
     private var panelError: String?
     var onRecordShortcut: (() -> Void)?
     var onRegister: ((Shortcut) throws -> Void)?
@@ -143,19 +149,15 @@ final class SettingsPanel: NSViewController {
         shortcut.imagePosition = .imageRight
         shortcut.widthAnchor.constraint(greaterThanOrEqualToConstant: controlWidth).isActive = true
         shortcut.setAccessibilityLabel("Change dictation shortcut")
-        shortcut.toolTip = "Click to record a new shortcut"
+        shortcut.pressureConfiguration = NSPressureConfiguration(pressureBehavior: .primaryDeepClick)
         let keyRow = row([icon("keyboard"), NSTextField(labelWithString: "Shortcut"), spacer(), shortcut])
         stack.setCustomSpacing(6, after: keyRow)
-        help.font = .systemFont(ofSize: 11)
-        help.lineBreakMode = .byWordWrapping
-        help.maximumNumberOfLines = 3
-        help.widthAnchor.constraint(equalToConstant: rowWidth).isActive = true
-        stack.addArrangedSubview(help)
-        button(forceClick, title: "Use Force Click", action: #selector(chooseForceClick))
-        forceClick.image = NSImage(systemSymbolName: "hand.tap", accessibilityDescription: nil)
-        forceClick.imagePosition = .imageLeading
-        forceClick.toolTip = "Press firmly on a Force Touch trackpad"
-        stack.addArrangedSubview(forceClick)
+        errorLabel.font = .systemFont(ofSize: 11)
+        errorLabel.textColor = .systemRed
+        errorLabel.lineBreakMode = .byWordWrapping
+        errorLabel.maximumNumberOfLines = 3
+        errorLabel.widthAnchor.constraint(equalToConstant: rowWidth).isActive = true
+        stack.addArrangedSubview(errorLabel)
         mode.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
         mode.segmentDistribution = .fillEqually
         mode.target = self
@@ -200,12 +202,13 @@ final class SettingsPanel: NSViewController {
         mode.selectedSegment = settings.mode == .hold ? 0 : 1
         output.selectedSegment = settings.output == .live ? 0 : 1
         languages.selectedSegment = Language.allCases.firstIndex(of: settings.language) ?? 0
-        shortcut.title = keyMonitor == nil ? settings.shortcut.display : "Press keys…"
-        shortcut.contentTintColor = keyMonitor == nil ? nil : .controlAccentColor
-        forceClick.isHidden = keyMonitor == nil
-        help.isHidden = keyMonitor == nil && panelError == nil
-        help.textColor = panelError == nil ? .secondaryLabelColor : .systemRed
-        help.stringValue = panelError ?? "Press two keys together, double-tap one key, or press a function key. Esc cancels."
+        let listening = inputMonitor != nil
+        shortcut.title = listening ? "Listening…" : settings.shortcut.display
+        shortcut.imagePosition = listening ? .noImage : .imageRight
+        shortcut.contentTintColor = listening ? .controlAccentColor : nil
+        shortcut.toolTip = listening ? nil : "Click to record a new shortcut"
+        errorLabel.isHidden = panelError == nil
+        errorLabel.stringValue = panelError ?? ""
         preferredContentSize = stack.fittingSize
     }
 
@@ -233,23 +236,46 @@ final class SettingsPanel: NSViewController {
     }
 
     @objc func startRecordingShortcut() {
-        if keyMonitor != nil {
+        if inputMonitor != nil {
             cancelShortcut()
             return
         }
         panelError = nil
         onRecordShortcut?()
-        let events: NSEvent.EventTypeMask = [.keyDown, .keyUp, .flagsChanged, .pressure]
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+        let events: NSEvent.EventTypeMask = [.keyDown, .keyUp, .flagsChanged, .pressure, .leftMouseDown, .leftMouseUp]
+        inputMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
             guard let self else { return event }
-            if event.type == .pressure {
-                if event.stage == 2 { self.save(.forceClick) }
+            switch event.type {
+            case .leftMouseDown:
+                // Capture a press anywhere in the popover before a control
+                // can enter its own tracking loop and consume the release.
+                guard event.window === self.view.window else { return event }
+                self.timeout?.cancel()
+                self.pendingClick = .light
+            case .pressure:
+                guard self.pendingClick != nil else { return event }
+                if event.phase == .cancelled { self.pendingClick = .cancelled }
+                else if event.stage == 2 { self.recordForceClick() }
+            case .leftMouseUp:
+                guard let click = self.pendingClick else { return event }
+                self.pendingClick = nil
+                if click == .forceClick { self.save(.forceClick) }
+                else { self.cancelShortcut() }
+            case .keyDown, .keyUp, .flagsChanged:
+                if event.type != .keyDown || !event.isARepeat { self.capture(event) }
+            default:
                 return event
             }
-            if event.type != .keyDown || !event.isARepeat { self.capture(event) }
             return nil
         }
         refresh()
+    }
+
+    // Both AppKit and the built-in trackpad can report the same press.
+    // Register only on mouse-up so that press cannot start dictation.
+    func recordForceClick() {
+        guard pendingClick == .light else { return }
+        pendingClick = .forceClick
     }
 
     private func capture(_ event: NSEvent) {
@@ -258,6 +284,7 @@ final class SettingsPanel: NSViewController {
             cancelShortcut()
             return
         }
+        guard pendingClick == nil else { return }
         if panelError != nil { showError(nil) }
         timeout?.cancel()
         if let next = recorder.record(event) {
@@ -269,13 +296,8 @@ final class SettingsPanel: NSViewController {
                 guard !Task.isCancelled else { return }
                 guard let self, self.recorder.waiting else { return }
                 if let shortcut = self.recorder.timeout() { self.save(shortcut) }
-                else { self.showError("Press two keys together or tap the same key twice.") }
             }
         }
-    }
-
-    @objc private func chooseForceClick() {
-        save(.forceClick)
     }
 
     private func save(_ next: Shortcut) {
@@ -287,6 +309,7 @@ final class SettingsPanel: NSViewController {
             stopListening()
             showError(nil)
         } catch {
+            onRecordShortcut?()
             showError(error.localizedDescription)
         }
     }
@@ -295,12 +318,13 @@ final class SettingsPanel: NSViewController {
         timeout?.cancel()
         timeout = nil
         recorder = ShortcutRecorder()
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        keyMonitor = nil
+        pendingClick = nil
+        if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
+        inputMonitor = nil
     }
 
     func cancelShortcut() {
-        guard keyMonitor != nil else { return }
+        guard inputMonitor != nil else { return }
         stopListening()
         do {
             try onRegister?(settings.shortcut)

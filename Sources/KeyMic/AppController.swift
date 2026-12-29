@@ -42,7 +42,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentViewController = panel
         panel.onRecordShortcut = { [weak self] in
             self?.awaitingAccessibility = false
-            self?.shortcut.unregister()
+            self?.shortcut.beginCapture { [weak self] in self?.panel.recordForceClick() }
         }
         panel.onRegister = { [weak self] key in try self?.bind(key) }
 

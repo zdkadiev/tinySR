@@ -21,7 +21,7 @@ RATES = {
     "directions": 193,
     "continuous": 155,
 }
-VOICES = {"en": "Samantha", "ru": "Milena", "uk": "Lesya"}
+VOICES = {"en": "Samantha", "ru": "Milena"}
 
 
 def words(s):

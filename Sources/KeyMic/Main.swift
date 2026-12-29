@@ -11,7 +11,7 @@ enum KeyMic {
         #endif
         if args.dropFirst().first == "--transcribe" {
             guard (3...4).contains(args.count), let language = Language(rawValue: args.count == 4 ? args[3] : "auto") else {
-                FileHandle.standardError.write(Data("Usage: KeyMic --transcribe FILE [auto|en|ru|uk]\n".utf8))
+                FileHandle.standardError.write(Data("Usage: KeyMic --transcribe FILE [auto|en|ru]\n".utf8))
                 exit(64)
             }
             do {

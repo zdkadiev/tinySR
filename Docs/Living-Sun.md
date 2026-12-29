@@ -50,4 +50,4 @@ Lifetime peak footprint changed from 11.298 to 15.173 MiB, an increase of **3.87
 
 Listening CPU fell. Speaking CPU and measured process power increased. Power is noisy over short intervals. The app GPU counter (`TASK_POWER_INFO_V2`) stayed at zero for both renderers. Only system-wide IOAccelerator readings were available for compositor work. Those readings also moved while the panel was hidden. This setup cannot isolate WindowServer GPU consumption or establish whole-system energy savings. The Command Line Tools installation lacked Instruments and `powermetrics` required root.
 
-Reproduce with `make benchmark-indicator`. Run `make check` for the regression suite, signed bundle checks and English, Russian and Ukrainian transcription smoke tests.
+Reproduce with `make benchmark-indicator`. Run `make check` for the regression suite, signed bundle checks and English and Russian transcription smoke tests.

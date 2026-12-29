@@ -3,14 +3,13 @@ import Darwin
 import Foundation
 
 enum Language: String, CaseIterable, Sendable {
-    case automatic = "auto", english = "en", russian = "ru", ukrainian = "uk"
+    case automatic = "auto", english = "en", russian = "ru"
 
     var title: String {
         switch self {
-        case .automatic: "Auto-detect"
+        case .automatic: "Auto-detect English or Russian"
         case .english: "English"
         case .russian: "Русский"
-        case .ukrainian: "Українська"
         }
     }
 }
@@ -88,7 +87,7 @@ final class RecognitionModel {
 struct Recognizer: Sendable {
     static let sampleRate = 16_000
     let models: URL
-    // Four workers were fastest across all three languages on an M4 Pro.
+    // Four workers were fastest for file recognition on an M4 Pro.
     private let threads = UInt32(min(4, ProcessInfo.processInfo.activeProcessorCount))
     private var vad: URL { models.appendingPathComponent("silero_vad.onnx") }
 

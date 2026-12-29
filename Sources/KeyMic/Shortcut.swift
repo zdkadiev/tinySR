@@ -142,6 +142,22 @@ final class GlobalShortcut {
     private var generation: UInt32 = 0
     var onEvent: ((Bool) -> Void)?
 
+    func beginCapture(onForceClick: @escaping @MainActor @Sendable () -> Void) {
+        unregister()
+        generation &+= 1
+        observeTrackpad { down in
+            if down { onForceClick() }
+        }
+    }
+
+    private func observeTrackpad(_ onEdge: @escaping @MainActor @Sendable (Bool) -> Void) {
+        let current = generation
+        trackpad = TrackpadPressure { [weak self] down in
+            guard let self, self.generation == current, self.trackpad != nil else { return }
+            onEdge(down)
+        }
+    }
+
     func register(_ shortcut: Shortcut) throws {
         unregister()
         generation &+= 1
@@ -150,9 +166,8 @@ final class GlobalShortcut {
         case .forceClick:
             // Combine physical pressure with AppKit events in the same
             // tracker so a click seen by both paths toggles only once.
-            trackpad = TrackpadPressure { [weak self] down in
-                guard let self, self.generation == current, self.trackpad != nil else { return }
-                self.handlePressure(stage: down ? 2 : 0)
+            observeTrackpad { [weak self] down in
+                self?.handlePressure(stage: down ? 2 : 0)
             }
             pressureMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.pressure, .leftMouseUp]) { [weak self] event in
                 guard let self, self.generation == current, self.pressureMonitor != nil else { return }

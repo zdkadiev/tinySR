@@ -16,7 +16,7 @@ To install this specific build, quit KeyMic and run `Tools/install.sh --coreml`.
 
 ## Verification
 
-`make benchmark-gpu` rebuilds, runs the signed app smoke tests and replays six synthetic `say` clips with known languages through KeyMic’s append-only live recognizer. Each process runs the same Rust library with or without the Core ML callback. A clip with more normalized word errors in GPU mode fails the comparison. The benchmark reports setup separately. It feeds 100 ms chunks without waiting and excludes capture, clipboard and target editor latency. The word comparison ignores case and punctuation. The clips cover two speaking rates and three languages. Use natural speech separately to evaluate real-world accuracy.
+`make benchmark-gpu` rebuilds, runs the signed app smoke tests and replays four synthetic `say` clips with known languages through KeyMic’s append-only live recognizer. Each process runs the same Rust library with or without the Core ML callback. A clip with more normalized word errors in GPU mode fails the comparison. The benchmark reports setup separately. It feeds 100 ms chunks without waiting and excludes capture, clipboard and target editor latency. The word comparison ignores case and punctuation. The clips cover two speaking rates in English and Russian. Use natural speech separately to evaluate real-world accuracy.
 
 After that build, additional checks are available.
 
@@ -30,4 +30,4 @@ cargo test --manifest-path .build/encoder/static/Cargo.toml --offline --lib --fe
 .build/encoder/venv/bin/python Tools/CoreML/activity.py
 ```
 
-The long test combines the English prompts twice in one session. The varied test covers slower and faster voices, repetitions and corrections. The holdout suite uses six separate prompts at two more speaking rates. The continuous test joins three prompts into one long sentence per language. The revision test allows live text changes and runs final file recognition. JSON lines under `.build/encoder` contain synthetic transcripts, timings, peak process memory and Core ML call counts. The activity test compares Core ML CPU-only and GPU-enabled execution on identical synthetic features. Its GPU utilization samples are machine-wide.
+The long test combines the English prompts twice in one session. The varied test covers slower and faster voices, repetitions and corrections. The holdout suite uses four separate prompts at two more speaking rates. The continuous test joins three prompts into one long sentence per language. The revision test allows live text changes and runs final file recognition. JSON lines under `.build/encoder` contain synthetic transcripts, timings, peak process memory and Core ML call counts. The activity test compares Core ML CPU-only and GPU-enabled execution on identical synthetic features. Its GPU utilization samples are machine-wide.

@@ -21,8 +21,7 @@ private func speechFile(voice: String, phrase: String) throws -> URL {
 @MainActor @Test func speechReachesARealTextViewBeforeRelease() async throws {
     let fixtures: [(String, String, Language, String)] = [
         ("Samantha", "Please open the project and run all the tests before the next release.", .english, "project"),
-        ("Milena", "Привет, как дела? Проверь, пожалуйста, последние изменения в проекте и запусти все тесты.", .russian, "проект"),
-        ("Lesya", "Добрий ранок, як справи? Будь ласка, перевір останні зміни в проєкті та запусти всі тести.", .ukrainian, "ранок")
+        ("Milena", "Привет, как дела? Проверь, пожалуйста, последние изменения в проекте и запусти все тесты.", .russian, "проект")
     ]
     let realtime = ProcessInfo.processInfo.environment["KEYMIC_REALTIME"] == "1"
     for (voice, phrase, language, keyword) in fixtures {
