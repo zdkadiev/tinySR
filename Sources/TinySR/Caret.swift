@@ -51,9 +51,23 @@ extension CaretDestination {
 @MainActor
 final class CaretWriter {
     private let destination: any CaretDestination
-    private let anchor: NSRange?
+    private var anchor: NSRange?
     let canRevise: Bool
     private var written = ""
+    private(set) var sealed = false
+    private(set) var lastCommit: InsertedPhrase?
+
+    func seal(_ text: String) async -> Bool {
+        let resume = accepting
+        let result = await finish(text)
+        guard result == .inserted || result == .pasted else { return false }
+        lastCommit = await receipt()
+        anchor = expectedSelection
+        written = ""
+        sealed = true
+        accepting = resume && blocked == nil
+        return true
+    }
     private var accepting = true
     private var editing = false
     private var blocked: InsertionTarget.Outcome?

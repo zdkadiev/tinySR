@@ -11,6 +11,9 @@ final class SampleBuffer: @unchecked Sendable {
     private let converter: AVAudioConverter
     private var stream: AsyncStream<[Float]>.Continuation?
     private var framesCaptured = 0
+    private var limit = SampleBuffer.limit
+
+    func allowContinuous() { lock.withLock { limit = .max } }
     private var samples = [Float]()
     private var bufferingPaused = false
     private var pendingInput: AVAudioPCMBuffer?
@@ -36,7 +39,7 @@ final class SampleBuffer: @unchecked Sendable {
 
     func receive(_ buffer: AVAudioPCMBuffer) {
         lock.withLock {
-            guard !closed, failure == nil, framesCaptured < Self.limit, buffer.frameLength > 0 else { return }
+            guard !closed, failure == nil, framesCaptured < limit, buffer.frameLength > 0 else { return }
             guard buffer.format == converter.inputFormat else {
                 failure = .audioConversion
                 return
@@ -64,13 +67,19 @@ final class SampleBuffer: @unchecked Sendable {
                 failure = .audioConversion
                 return
             }
-            let count = min(Int(output.frameLength), Self.limit - framesCaptured)
+            let count = min(Int(output.frameLength), limit - framesCaptured)
             guard count > 0 else { return }
             let converted = UnsafeBufferPointer(start: data, count: count)
             if let analyzer { levels = analyzer.measure(converted) }
-            if let stream {
-                stream.yield(Array(converted))
-            } else if !bufferingPaused {
+            if bufferingPaused {
+                // Keep metering and counting time without retaining protected input.
+            } else if let stream {
+                if case .dropped = stream.yield(Array(converted)) {
+                    failure = .audioConversion
+                    stream.finish()
+                    return
+                }
+            } else {
                 samples.append(contentsOf: converted)
             }
             framesCaptured += count

@@ -18,10 +18,11 @@ private func now() -> Double { ProcessInfo.processInfo.systemUptime }
         if args[2] == "gpu" { GPUEncoder.start(in: models, wait: true) }
         let setup = now() - start
         let mode = args[3]
-        let realtime = args[4] == "real"
+        let realtime = args[4] != "fast"
         let engine = Recognizer(models: models)
         for path in args.dropFirst(5) {
-            let samples = try SampleBuffer.read(URL(fileURLWithPath: path))
+            let audio = try SampleBuffer.read(URL(fileURLWithPath: path))
+            let samples = args[4] == "start" ? Array(audio.prefix(44800)) : audio
             let log = Log()
             let (input, output) = AsyncStream<[Float]>.makeStream()
             let calls = GPUEncoder.count

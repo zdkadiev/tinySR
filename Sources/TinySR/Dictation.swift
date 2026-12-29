@@ -14,6 +14,9 @@ final class Dictation {
     private var previous: [Segment] = []
     private var monitor: FocusMonitor?
     private var stopped = false
+    var continuous: Bool { outputTiming == .continuous }
+    private var retainedCommit = false
+    private var retiring: [UUID: Task<Void, Never>] = [:]
     var ready = false
     private(set) var receipt: InsertedPhrase?
 
@@ -54,6 +57,7 @@ final class Dictation {
             buffer = try await capture.start(id, stream: segment.stream)
         }
         try Task.checkCancellation()
+        if continuous { buffer?.allowContinuous() }
         if outputTiming == .onRelease { buffer?.pauseBuffering(segment.blocked) }
         segment.decode(using: recognizer, language: language, profiles: profiles)
     }
@@ -85,9 +89,29 @@ final class Dictation {
         if let writer = old.writer {
             Task { await writer.settle(); writer.endPasting() }
         }
-        if !old.skipped { previous.append(old) }
+        if !old.skipped {
+            if continuous { retire(old) }
+            else { previous.append(old) }
+        }
         current = next
         next.decode(using: recognizer, language: language, profiles: profiles)
+    }
+
+    /// Do not retain a history of completed fields in a long recording.
+    private func retire(_ old: Segment) {
+        let key = UUID()
+        retainedCommit = retainedCommit || old.writer?.sealed == true || old.writer?.hasWritten == true
+        if retiring.count >= 2 {
+            old.job?.cancel()
+            return
+        }
+        retiring[key] = Task { [weak self] in
+            defer { self?.retiring[key] = nil }
+            guard let job = old.job else { return }
+            let result = await withTaskCancellationHandler { await job.result } onCancel: { job.cancel() }
+            guard !Task.isCancelled, case .success(let tail) = result, let writer = old.writer else { return }
+            if await writer.finishPrevious(tail.text) == nil { self?.retainedCommit = true }
+        }
     }
 
     private func stopMonitoring() {
@@ -140,7 +164,12 @@ final class Dictation {
                 } onCancel: { job.cancel() }
             } catch SpeechError.noSpeech {
                 segment.writer?.endPasting()
-                if segment.writer?.hasWritten == true { heardSpeech = true }
+                if segment.writer?.sealed == true {
+                    heardSpeech = true
+                    receipt = segment.writer?.lastCommit
+                } else if let writer = segment.writer, writer.hasWritten {
+                    _ = await writer.cancel()
+                }
                 continue
             } catch where segment !== current {
                 // A failed segment must not discard text already delivered elsewhere.
@@ -163,14 +192,17 @@ final class Dictation {
             }
         }
         try Task.checkCancellation()
+        for task in retiring.values { await task.value }
+        try Task.checkCancellation()
         if failedEarlier { return .unavailable }
-        guard heardSpeech else { throw SpeechError.noSpeech }
+        guard heardSpeech || retainedCommit else { throw SpeechError.noSpeech }
         return result ?? .inserted
     }
 
     @discardableResult
     func cancel() async -> Bool {
         stopMonitoring()
+        for task in retiring.values { task.cancel() }
         let segments = previous + [current].compactMap { $0 }
         for segment in segments {
             segment.job?.cancel()
@@ -182,7 +214,7 @@ final class Dictation {
         for segment in segments { _ = await segment.job?.result }
         let removed = await current?.writer?.cancel() ?? true
         current?.writer?.endPasting()
-        return removed && !previous.contains { $0.writer?.hasWritten == true }
+        return removed && !retainedCommit && current?.writer?.sealed != true && !previous.contains { $0.writer?.hasWritten == true }
     }
 }
 
@@ -192,6 +224,7 @@ private final class Segment {
     let clipboard: Bool
     private(set) var writer: CaretWriter?
     let skipped: Bool
+    let continuous: Bool
     var blocked: Bool { (destination == nil && !clipboard) || writer?.insertionStopped == true }
     let stream: AsyncStream<[Float]>.Continuation?
     private let input: AsyncStream<[Float]>
@@ -203,11 +236,12 @@ private final class Segment {
     init(destination: (any CaretDestination)?, clipboard: Bool, timing: OutputTiming) {
         self.destination = destination
         self.clipboard = clipboard
-        skipped = timing == .live && destination == nil && !clipboard
-        let channel = AsyncStream<[Float]>.makeStream()
+        continuous = timing == .continuous
+        skipped = timing != .onRelease && destination == nil && !clipboard
+        let channel = AsyncStream<[Float]>.makeStream(bufferingPolicy: continuous ? .bufferingOldest(128) : .unbounded)
         input = channel.stream
         output = channel.continuation
-        stream = skipped || (timing == .live && destination != nil) ? output : nil
+        stream = continuous || skipped || (timing == .live && destination != nil) ? output : nil
         if skipped { output.finish() }
     }
 
@@ -228,6 +262,22 @@ private final class Segment {
             try Task.checkCancellation()
             var recognizer = base
             recognizer.profile = initial
+            if continuous {
+                let writer = await prepareWriter()
+                do {
+                    let tail = try await recognizer.continuous(input, language: language) { [self] draft in
+                        await showDraft(draft)
+                    } onCommit: { [self] phrase in
+                        try await commit(phrase)
+                    }
+                    return await spaced(tail)
+                } catch SpeechError.noSpeech {
+                    if writer == nil, let latest = await clipboardPhrase {
+                        return Transcript(text: latest, language: language)
+                    }
+                    throw SpeechError.noSpeech
+                }
+            }
             if live, let writer = await prepareWriter() {
                 try Task.checkCancellation()
                 if await !writer.canStream {
@@ -251,6 +301,29 @@ private final class Segment {
                 return try await recognizer.finalRecording(samples, language: language)
             }
             throw CancellationError()
+        }
+    }
+
+    private var clipboardPhrase: String?
+
+    private func spaced(_ tail: Transcript) -> Transcript {
+        Transcript(text: (writer?.sealed == true ? " " : "") + tail.text, language: tail.language)
+    }
+
+    private func showDraft(_ draft: String) {
+        guard previewing, !detached, let writer, writer.canRevise else { return }
+        writer.enqueue(LiveText(committed: "", visible: (writer.sealed ? " " : "") + draft))
+    }
+
+    private func commit(_ phrase: String) async throws {
+        try Task.checkCancellation()
+        if clipboard { clipboardPhrase = phrase; return }
+        guard let writer else { return }
+        let text = (writer.sealed ? " " : "") + phrase
+        if detached {
+            _ = await writer.finishPrevious(text)
+        } else {
+            _ = await writer.seal(text)
         }
     }
 

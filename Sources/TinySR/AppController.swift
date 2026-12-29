@@ -250,9 +250,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         let time = max(elapsed, Double(state.frames) / Double(Recognizer.sampleRate))
                         let left = Double(SampleBuffer.limitSeconds) - time
                         let warning = [30, 10].first { left <= Double($0) && left > Double($0 - 3) }
-                        indicator.update(state.levels, insertionStopped: session.insertionStopped, remaining: warning)
+                        indicator.update(state.levels, insertionStopped: session.insertionStopped, remaining: session.continuous ? nil : warning)
                     }
-                    if elapsed >= Double(SampleBuffer.limitSeconds)
+                    if !session.continuous, elapsed >= Double(SampleBuffer.limitSeconds)
                         || state.frames >= Recognizer.sampleRate * SampleBuffer.limitSeconds {
                         finishRecording()
                         return

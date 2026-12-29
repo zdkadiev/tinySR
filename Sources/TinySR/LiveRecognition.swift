@@ -174,6 +174,14 @@ struct LiveWords {
         return next
     }
 
+    /// Release committed text after a Continuous writer takes ownership.
+    mutating func takeCommit() -> String {
+        let text = current.committed
+        confirmed = WordStream()
+        current = LiveText(committed: "", visible: "")
+        return text
+    }
+
     var final: String { current.committed }
 }
 
@@ -214,6 +222,13 @@ private final class LiveDecoder {
     func takeBoundary() -> Int? {
         guard let end = words.takeBoundary(), end.isFinite, end > 0.16, end < 1000000 else { return nil }
         return Int(((end - 0.16) * Double(Recognizer.sampleRate)).rounded())
+    }
+
+    func takeCommit() -> String { words.takeCommit() }
+
+    func configureContinuous(_ profile: AppProfile) {
+        let context = profile.context
+        if !context.isEmpty { tinyasr_session_set_context(session, context, nil, nil, profile.weight(language)) }
     }
 
     var committed: String { words.final }
@@ -403,4 +418,75 @@ extension Recognizer {
 private func joined(_ prefix: String, _ suffix: String) -> String {
     if prefix.isEmpty { return suffix }
     return suffix.isEmpty ? prefix : prefix + " " + suffix
+}
+
+extension Recognizer {
+    /// Continuous uses native frozen words, including TinyASR's context-preserving
+    /// window cuts during uninterrupted speech. Never retain a recording-length
+    /// array or a cumulative transcript. Only a final, open draft is returned.
+    func continuous(
+        _ input: AsyncStream<[Float]>, language: Language,
+        onDraft: @Sendable (String) async -> Void,
+        onCommit: @Sendable (String) async throws -> Void
+    ) async throws -> Transcript {
+        let model = try loadModel()
+        var decoder: LiveDecoder?
+        var selected = language
+        var onset = [Float]()
+        var nextProbe = Self.sampleRate * 4 / 5
+        var idle = 0
+        var hasDraft = false
+        for await chunk in input {
+            try Task.checkCancellation()
+            var audio = chunk
+            if decoder == nil {
+                if language == .automatic {
+                    onset.append(contentsOf: chunk)
+                    guard onset.count >= nextProbe else { continue }
+                    do {
+                        let guess = try detect(in: onset)
+                        if selected == .automatic || guess.confidence >= 0.8 { selected = guess.language }
+                    } catch SpeechError.noSpeech {
+                        onset = Array(onset.suffix(Self.sampleRate))
+                        nextProbe = onset.count + Self.sampleRate * 2 / 5
+                        continue
+                    }
+                    audio = onset
+                    onset = []
+                    nextProbe = Self.sampleRate * 4 / 5
+                }
+                decoder = try LiveDecoder(model: model, language: selected, appendOnly: false)
+                decoder?.configureContinuous(profile)
+            }
+            guard let active = decoder else { continue }
+            let update = try active.push(audio[...])
+            let ended = active.takeBoundary() != nil
+            idle += audio.count
+            if let update {
+                idle = 0
+                var draft = update.visible
+                if !update.committed.isEmpty {
+                    let frozen = active.takeCommit()
+                    try Task.checkCancellation()
+                    try await onCommit(profile.formatted(frozen))
+                    draft = String(draft.dropFirst(frozen.count)).trimmingCharacters(in: .whitespaces)
+                }
+                hasDraft = !draft.isEmpty
+                if hasDraft { await onDraft(draft) }
+            }
+            // Speech resets native context through Commit. Rotate idle sessions
+            // separately because pure silence produces no such events.
+            if (ended || idle >= 12 * Self.sampleRate) && !hasDraft {
+                decoder = nil
+                idle = 0
+            }
+        }
+        try Task.checkCancellation()
+        if let decoder {
+            let tail = try decoder.finish()
+            return Transcript(text: profile.formatted(tail.text), language: selected)
+        }
+        guard !onset.isEmpty else { throw SpeechError.noSpeech }
+        return try transcribe(onset, language: language, reusing: model)
+    }
 }

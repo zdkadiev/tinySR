@@ -2,8 +2,8 @@ import AppKit
 import AVFoundation
 import Carbon.HIToolbox
 
-enum OutputTiming: String {
-    case live, onRelease
+enum OutputTiming: String, CaseIterable {
+    case live, onRelease, continuous
 }
 
 @MainActor
@@ -72,7 +72,7 @@ final class SettingsPanel: NSViewController {
     private let sound = NSSwitch()
     private let mode = NSSegmentedControl(labels: ["Hold to talk", "Toggle"],
                                         trackingMode: .selectOne, target: nil, action: nil)
-    private let output = NSSegmentedControl(labels: ["Live", "On Release"],
+    private let output = NSSegmentedControl(labels: ["Live", "On Release", "Continuous"],
                                             trackingMode: .selectOne, target: nil, action: nil)
     private let languages = NSSegmentedControl(labels: ["Auto", "🇺🇸", "🇷🇺"],
                                                trackingMode: .selectOne, target: nil, action: nil)
@@ -162,7 +162,7 @@ final class SettingsPanel: NSViewController {
             control.controlSize = .large
             control.font = .systemFont(ofSize: 13, weight: .medium)
             control.segmentDistribution = .fillEqually
-            control.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+            control.widthAnchor.constraint(equalToConstant: control === output ? 232 : controlWidth).isActive = true
             control.target = self
         }
         for (index, language) in Language.allCases.enumerated() {
@@ -206,6 +206,10 @@ final class SettingsPanel: NSViewController {
         mode.setToolTip("Press once to start and again to finish", forSegment: 1)
         row([icon("record.circle"), title("Mode"), spacer(), mode])
 
+        output.segmentDistribution = .fit
+        output.controlSize = .regular
+        output.font = .systemFont(ofSize: 12)
+        output.setToolTip("Keep recording until you stop, even during silence", forSegment: 2)
         output.action = #selector(chooseOutput)
         output.setAccessibilityLabel("Text output")
         output.setToolTip("Type as you speak", forSegment: 0)
@@ -242,7 +246,7 @@ final class SettingsPanel: NSViewController {
         }
         sound.state = settings.dictationSounds ? .on : .off
         mode.selectedSegment = settings.mode == .hold ? 0 : 1
-        output.selectedSegment = settings.output == .live ? 0 : 1
+        output.selectedSegment = OutputTiming.allCases.firstIndex(of: settings.output) ?? 0
         languages.selectedSegment = Language.allCases.firstIndex(of: settings.language) ?? 0
         let listening = inputMonitor != nil
         shortcut.title = listening ? "Listening…" : settings.shortcut.display
@@ -265,7 +269,8 @@ final class SettingsPanel: NSViewController {
     }
 
     @objc private func chooseOutput() {
-        settings.output = output.selectedSegment == 0 ? .live : .onRelease
+        guard OutputTiming.allCases.indices.contains(output.selectedSegment) else { return }
+        settings.output = OutputTiming.allCases[output.selectedSegment]
     }
 
     @objc private func changeLanguage() {

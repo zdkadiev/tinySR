@@ -339,3 +339,15 @@ private func draft(_ text: String) -> LiveText {
     #expect(editor.view.string == "A")
     #expect(await !phrase.undo())
 }
+
+@MainActor @Test func continuousCancelKeepsFrozenPhrases() async {
+    let editor = LocalEditor("", at: 0)
+    let writer = await CaretWriter(editor)
+    await writer.preview(draft("Dra"))
+    #expect(await writer.seal("First."))
+    #expect(await writer.seal(" Second."))
+    await writer.preview(draft(" Unfinished"))
+    #expect(editor.view.string == "First. Second. Unfinished")
+    #expect(await writer.cancel())
+    #expect(editor.view.string == "First. Second.")
+}

@@ -168,7 +168,11 @@ private func temporaryPreferences() -> (String, UserDefaults) {
     let output = try #require(segments.first { $0.accessibilityLabel() == "Text output" })
     #expect((0..<2).map { output.label(forSegment: $0) } == ["Live", "On Release"])
     #expect(output.selectedSegment == 0)
-    #expect(output.frame.width == mode.frame.width)
+    #expect(output.label(forSegment: 2) == "Continuous")
+    #expect(output.frame.width > mode.frame.width)
+    output.selectedSegment = 2
+    output.sendAction(output.action, to: output.target)
+    #expect(Preferences(store: store).output == .continuous)
     let choices = try #require(segments.first { $0.accessibilityLabel() == "Speech language" })
     #expect(choices.segmentCount == 3)
     #expect((0..<choices.segmentCount).map { choices.label(forSegment: $0) } == ["Auto", "🇺🇸", "🇷🇺"])

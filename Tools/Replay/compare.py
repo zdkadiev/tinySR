@@ -79,6 +79,9 @@ def compare(args, directory):
             data = subprocess.check_output([OUT/version, MODELS, args.backend, mode, args.speed, *clips])
             for path, line in zip(clips, data.splitlines(), strict=True):
                 row = measure(json.loads(line), clips[path], mode)
+                if args.speed == "start":
+                    for metric in ("wer", "errors", "words", "terms", "hits"):
+                        del row[metric]
                 if version == "baseline":
                     baseline[path] = row["text"]
                 print(json.dumps(dict(row, clip=path.stem, version=version, mode=mode,
@@ -90,7 +93,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=["ordinary", "terms", "mixed", "repeats", "long"], default="ordinary")
     parser.add_argument("--backend", choices=["cpu", "gpu"], default="gpu")
-    parser.add_argument("--speed", choices=["fast", "real"], default="fast")
+    parser.add_argument("--speed", choices=["fast", "real", "start"], default="fast")
     modes = ["editor", "terminal", "release"]
     parser.add_argument("--mode", nargs="+", choices=modes, default=modes)
     with tempfile.TemporaryDirectory() as tmp:
