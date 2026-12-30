@@ -201,6 +201,41 @@ func meterSeparatesSpeechBandsAfterResampling(frequency: Double) throws {
     #expect(await iterator.next() == nil)
 }
 
+@Test(arguments: [8_000.0, 16_000.0, 24_000.0, 48_000.0])
+func headsetCaptureUsesTheMicrophoneClockAfterDeviceBinding(rate: Double) throws {
+    let mic = try #require(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1))
+    let stale = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+    let bound = InputRoute(device: 122, hardwareFormat: mic, tapFormat: stale)
+    let prepared = try bound.preparedForCapture()
+    let buffer = try SampleBuffer(format: prepared.tapFormat, analyze: false)
+    let engine = AVAudioEngine()
+    let monitor = InputRouteMonitor(engine: engine, original: prepared, buffer: buffer)
+    let active = InputRoute(device: 122, hardwareFormat: mic, tapFormat: mic)
+    NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+    try #require(monitor.validate(running: true) { active })
+
+    let pcm = try #require(AVAudioPCMBuffer(pcmFormat: mic, frameCapacity: 1024))
+    pcm.frameLength = 1024
+    pcm.floatChannelData![0].update(repeating: 0.25, count: 1024)
+    buffer.receive(pcm)
+    #expect(try !buffer.finish().isEmpty)
+}
+
+@Test func staleStereoBusIsCorrectedOnlyAtSetup() throws {
+    let mic = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+    let stereo = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 2))
+    let before = InputRoute(device: 122, hardwareFormat: mic, tapFormat: stereo)
+    let prepared = try before.preparedForCapture()
+    let buffer = try SampleBuffer(format: prepared.tapFormat)
+    let engine = AVAudioEngine()
+    let monitor = InputRouteMonitor(engine: engine, original: prepared, buffer: buffer)
+    let active = InputRoute(device: 122, hardwareFormat: mic, tapFormat: mic)
+    #expect(monitor.validate(running: true) { active })
+    NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+    #expect(!monitor.validate(running: true) { before })
+    #expect(buffer.meter.failure == .audioUnavailable)
+}
+
 @Test func unchangedEngineNotificationKeepsTheTapAndStreamOpen() async throws {
     let engine = AVAudioEngine()
     let mono = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
@@ -270,4 +305,49 @@ func meterSeparatesSpeechBandsAfterResampling(frequency: Double) throws {
         #expect(!monitor.validate(running: running) { next })
         #expect(buffer.meter.failure == .audioUnavailable)
     }
+}
+
+@Test func headsetInputDoesNotRebindThePlaybackEngine() {
+    #expect(CaptureBackend(transport: kAudioDeviceTransportTypeBluetooth) == .bluetoothQueue)
+    #expect(CaptureBackend(transport: kAudioDeviceTransportTypeBluetoothLE) == .bluetoothQueue)
+    #expect(CaptureBackend(transport: kAudioDeviceTransportTypeBuiltIn) == .engine)
+    #expect(CaptureBackend(transport: kAudioDeviceTransportTypeUSB) == .engine)
+}
+
+@Test func headsetBlocksAreCopiedBeforeReuseAndRoutedToTheCurrentField() async throws {
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+    let (a, first) = AsyncStream<[Float]>.makeStream()
+    let (b, second) = AsyncStream<[Float]>.makeStream()
+    let capture = try SampleBuffer(format: format, stream: first)
+    var block = [Float](repeating: 0.25, count: 1024)
+    block.withUnsafeBufferPointer(capture.receiveMono)
+    capture.pauseBuffering(true)
+    block[0] = 0.75
+    block.withUnsafeBufferPointer(capture.receiveMono)
+    #expect(try capture.redirect(to: second).isEmpty)
+    block[0] = 0.5
+    block.withUnsafeBufferPointer(capture.receiveMono)
+    block[0] = 0
+    capture.interrupt()
+    block.withUnsafeBufferPointer(capture.receiveMono)
+    #expect(capture.meter.failure == .audioUnavailable)
+    #expect(capture.meter.frames == 3072)
+    #expect(try capture.finish(keepingValidAudio: true).isEmpty)
+    var left = [[Float]](), right = [[Float]]()
+    for await chunk in a { left.append(chunk) }
+    for await chunk in b { right.append(chunk) }
+    #expect(left.count == 1 && left.first?.first == 0.25)
+    #expect(right.count == 1 && right.first?.first == 0.5)
+}
+
+@Test func headsetOnReleasePreservesValidAudioAndIgnoresLateCallbacks() throws {
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+    let capture = try SampleBuffer(format: format)
+    let block = [Float](repeating: 0.25, count: 1024)
+    block.withUnsafeBufferPointer(capture.receiveMono)
+    #expect(capture.meter.levels.rms > 0)
+    #expect(try capture.finish() == block)
+    block.withUnsafeBufferPointer(capture.receiveMono)
+    #expect(capture.meter.frames == block.count)
+    #expect(try capture.finish().isEmpty)
 }

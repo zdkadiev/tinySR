@@ -37,7 +37,11 @@ tinySR registers conventional hotkeys with macOS. For paired keys and double tap
 
 Choose **Continuous** with either Toggle or Hold to talk. The microphone stays open through silence and field switches. tinySR commits completed phrases, keeps a revisable draft in compatible editors and uses bounded windows during uninterrupted speech. Cancelling leaves completed phrases in place. A starting selection is replaced on the first completed phrase. With Accessibility disabled, only the last phrase is available for copying at stop. Use On Release for a single clipboard result of up to five minutes.
 
-Recording continues through an audio notification if the engine is running and the input device and formats are unchanged. If the device changes, the input format changes or the engine stops, tinySR processes the valid audio it has already received. Start a new recording to use another input.
+## Headsets and microphone selection
+
+Select your headset under **System Settings → Sound → Input** before recording. tinySR uses the Mac’s selected microphone in all three modes. A Bluetooth headset can play stereo audio at a different sample rate from its microphone. tinySR opens a dedicated input queue for Bluetooth microphones so playback changes do not reconfigure the recording engine. Wait for Earth to appear beside the sun before speaking.
+
+If the selected microphone changes or capture stops, tinySR processes the valid audio it has already received. It never switches to a fallback microphone during a recording. Start a new recording to use another input.
 
 ## Dictionary and corrections
 
@@ -71,7 +75,7 @@ Run `make preview` on macOS 14 or newer with Swift 6. This builds the same AppKi
 
 ## How it works
 
-The menu bar app uses Swift, AppKit, AVAudioEngine, AVAudioConverter, and the macOS hotkey API. It converts microphone input to mono 16 kHz floats in memory. [TinyASR](https://github.com/dkaraush/tinyasr) is compiled into the native executable. The bundled [Telegram model](https://huggingface.co/TelegramMessenger/TinyASR) is `en-ru-uk.tzf`, with Silero for voice activity detection and TinyLID for language detection. A single consumer feeds microphone chunks to TinyASR’s live session. Editors that support corrections use low-CPU previews with up to four workers. The final pass reuses the loaded weights. Append-only fields use more frequent full-context passes with up to six native workers. tinySR uses the model’s word timestamps to avoid resending earlier phrases and discards unneeded audio in fixed-language append-only sessions. tinySR prepares the Rust model as capture starts and releases it and its workers after each dictation. In On Release mode the recognizer receives the buffered audio once, when recording ends.
+The menu bar app uses Swift, AppKit, Audio Queue Services for Bluetooth input, AVAudioEngine for other microphones, and the macOS hotkey API. It converts microphone input to mono 16 kHz floats in memory. [TinyASR](https://github.com/dkaraush/tinyasr) is compiled into the native executable. The bundled [Telegram model](https://huggingface.co/TelegramMessenger/TinyASR) is `en-ru-uk.tzf`, with Silero for voice activity detection and TinyLID for language detection. A single consumer feeds microphone chunks to TinyASR’s live session. Editors that support corrections use low-CPU previews with up to four workers. The final pass reuses the loaded weights. Append-only fields use more frequent full-context passes with up to six native workers. tinySR uses the model’s word timestamps to avoid resending earlier phrases and discards unneeded audio in fixed-language append-only sessions. tinySR prepares the Rust model as capture starts and releases it and its workers after each dictation. In On Release mode the recognizer receives the buffered audio once, when recording ends.
 
 Accelerate measures loudness and three frequency bands from the same converted samples. A 512-sample Hann window spans 32 ms. The UI reads levels at 20 Hz and Core Animation interpolates between measurements. The compositor runs the independent motion cycles and queued OKLCH colors. Each activation gets a fresh seed. Hiding the panel cancels pending work and removes layer and mask animations.
 
@@ -119,6 +123,7 @@ To use an existing copy of the exact model during a build, run `TINYSR_MODEL="$H
 
 - `make test` exercises the shortcut, settings, audio conversion, silence, errors, isolated pasteboards, native text views, and live recognition using the Samantha and Milena system voices.
 - To test a hardware route change, use `TINYSR_TEST_VIRTUAL_INPUT=<virtual-device-id> Tools/test.sh --filter rebindingTheAudioUnit` with the built-in input selected, a virtual input available, and existing microphone permission for the test process. This optional test rebinds a stopped test engine only. It never starts capture or changes the system default.
+- With a Bluetooth microphone selected and microphone access already granted to the test process, `TINYSR_TEST_BLUETOOTH=1 Tools/test.sh --filter bluetoothMicrophoneDeliversFrames` opens the input for 1.2 seconds and checks that the frame count advances. With `TINYSR_TEST_BLUETOOTH=repeat`, the test opens the same microphone three times with short gaps. Both variants discard the sound without playback, transcription or storage.
 - `TINYSR_REALTIME=1 make test` feeds the integration test at speaking speed and reports when text first appeared.
 - `make check` also verifies the signed bundle, system library dependencies, model checksums, automatic versus manual recognition, and installer warnings with temporary signed test bundles.
 - [Synthetic replay and stress results](Replay.md) include CPU and Core ML comparisons, first words, finalization and memory.
