@@ -1,13 +1,14 @@
 import AppKit
 import QuartzCore
 
-/// Geometry for the rocket that launches from the recording Earth and
-/// settles into a tilted orbit around it. Points are relative to the
-/// planet centre, in the planet's own coordinate space.
+/// Geometry for the rocket that launches from the recording Earth, releases
+/// a satellite into orbit and then falls back to burn in the atmosphere.
+/// Points are relative to the planet centre, in the planet's own space.
 @MainActor enum RocketGeometry {
     static let center = CGPoint(x: 8, y: 8)
     static let launchDelay = RecordingTimeline.liftOff
     static let launchDuration = 1.5
+    static let deorbitDuration = 2.4
     static let orbitDuration = 5.0
     static let semiMajor = 13.2
     static let semiMinor = 9.8
@@ -15,11 +16,16 @@ import QuartzCore
     static let insertionParameter = Double.pi / 4
     static let launchRadius = Earth.radius + 1.15
     static let launchSamples = 48
+    static let deorbitSamples = 48
     static let orbitSamples = 120
     static let stationaryParameter = insertionParameter - 0.9
+    static let entryAngle = 25.0 * .pi / 180
+    static let entryRadius = Earth.radius + 0.22
 
     private static let reach = 3.1
     private static let approach = 2.2
+    private static let descentReach = 2.2
+    private static let descentPull = 1.6
 
     /// Clockwise motion: the ellipse parameter decreases from its insertion
     /// value around the full cycle.
@@ -106,6 +112,45 @@ import QuartzCore
         return (positions, angles)
     }
 
+    /// The spent booster leaves the insertion point along the orbit tangent
+    /// and curves down into Earth's atmosphere on its sunward side.
+    static let entryPoint = CGPoint(x: entryRadius * cos(entryAngle), y: entryRadius * sin(entryAngle))
+
+    static let descentControl1: CGPoint = {
+        let velocity = orbitVelocity(insertionParameter)
+        return CGPoint(x: insertionPoint.x + velocity.x * descentReach,
+                       y: insertionPoint.y + velocity.y * descentReach)
+    }()
+
+    static let descentControl2 = CGPoint(x: entryPoint.x + cos(entryAngle) * descentPull,
+                                         y: entryPoint.y + sin(entryAngle) * descentPull)
+
+    static func descentPoint(_ u: Double) -> CGPoint {
+        let t = 1 - u
+        let a = t * t * t, b = 3 * t * t * u, c = 3 * t * u * u, d = u * u * u
+        return CGPoint(x: a * insertionPoint.x + b * descentControl1.x + c * descentControl2.x + d * entryPoint.x,
+                       y: a * insertionPoint.y + b * descentControl1.y + c * descentControl2.y + d * entryPoint.y)
+    }
+
+    static func descentTangentAngle(_ u: Double) -> Double {
+        let t = 1 - u
+        let a = 3 * t * t, b = 6 * t * u, c = 3 * u * u
+        let dx = a * (descentControl1.x - insertionPoint.x) + b * (descentControl2.x - descentControl1.x)
+            + c * (entryPoint.x - descentControl2.x)
+        let dy = a * (descentControl1.y - insertionPoint.y) + b * (descentControl2.y - descentControl1.y)
+            + c * (entryPoint.y - descentControl2.y)
+        return atan2(dy, dx)
+    }
+
+    static func deorbitFrames(count: Int = deorbitSamples) -> (positions: [CGPoint], angles: [Double]) {
+        let frames = (0...count).map { index -> (CGPoint, Double) in
+            let progress = Double(index) / Double(count)
+            let u = pow(progress, 1.15)
+            return (descentPoint(u), descentTangentAngle(u))
+        }
+        return (frames.map(\.0), frames.map(\.1))
+    }
+
     /// Keyframes are built once and reused for every recording.
     static let launchKeyframes: (positions: [NSValue], angles: [Double]) = {
         let frames = launchFrames()
@@ -119,10 +164,15 @@ import QuartzCore
                 frames.angles)
     }()
 
+    static let deorbitKeyframes: (positions: [NSValue], angles: [Double]) = {
+        let frames = deorbitFrames()
+        return (frames.positions.map { NSValue(point: CGPoint(x: center.x + $0.x, y: center.y + $0.y)) },
+                frames.angles)
+    }()
 }
 
-/// Pre-rendered sprites for the rocket. A single ship layer and a single
-/// flame layer keep the recording panel light on layers and animations.
+/// Pre-rendered sprites for the rocket, flame and satellite. A few layers
+/// keep the recording panel light on layers and animations.
 @MainActor enum RocketArt {
     private static let outline = OKLCH(0.27, 0.05, 258).color
     private static let hull = OKLCH(0.98, 0.015, 210).color
@@ -130,6 +180,8 @@ import QuartzCore
     private static let glass = OKLCH(0.84, 0.13, 215).color
     private static let ember = OKLCH(0.74, 0.2, 52).color
     private static let core = OKLCH(0.94, 0.15, 98).color
+    private static let panel = OKLCH(0.58, 0.18, 250).color
+    private static let gold = OKLCH(0.9, 0.12, 86).color
 
     /// One 16-point square drawn at 8× resolution reads crisply on Retina.
     static let ship: CGImage? = draw { context in
@@ -174,6 +226,33 @@ import QuartzCore
         shape(context, inner, fill: core)
     }
 
+    static let satellite: CGImage? = draw { context in
+        let cells = NSColor.white.withAlphaComponent(0.55).cgColor
+        for rect in [CGRect(x: 6.2, y: 6.0, width: 3.6, height: 0.9),
+                     CGRect(x: 6.2, y: 9.1, width: 3.6, height: 0.9)] {
+            let wing = CGPath(roundedRect: rect, cornerWidth: 0.16, cornerHeight: 0.16, transform: nil)
+            shape(context, wing, fill: panel, stroke: outline, width: 0.2)
+            context.setStrokeColor(cells)
+            context.setLineWidth(0.14)
+            for x in [7.1, 8.0, 8.9] {
+                context.move(to: CGPoint(x: x, y: rect.minY + 0.16))
+                context.addLine(to: CGPoint(x: x, y: rect.maxY - 0.16))
+                context.strokePath()
+            }
+        }
+        context.setStrokeColor(outline)
+        context.setLineWidth(0.34)
+        context.move(to: CGPoint(x: 8, y: 6.9))
+        context.addLine(to: CGPoint(x: 8, y: 7.05))
+        context.move(to: CGPoint(x: 8, y: 8.95))
+        context.addLine(to: CGPoint(x: 8, y: 9.1))
+        context.strokePath()
+        let body = CGPath(roundedRect: CGRect(x: 7.0, y: 7.0, width: 2.0, height: 2.0),
+                          cornerWidth: 0.34, cornerHeight: 0.34, transform: nil)
+        shape(context, body, fill: gold, stroke: outline)
+        shape(context, ellipse(CGRect(x: 7.72, y: 7.72, width: 0.56, height: 0.56)), fill: glass)
+    }
+
     private static let spriteScale = 8.0
 
     private static func ellipse(_ rect: CGRect) -> CGPath {
@@ -206,14 +285,16 @@ import QuartzCore
     }
 }
 
-/// The recording rocket: a small ship with a launch flame and an orbital
-/// track. Its motion is driven entirely by compositor keyframes, tied to
-/// the moment the Earth appears.
+/// The recording rocket: it waits out the first three minutes, launches at
+/// the start of the fourth, releases a satellite into orbit and falls back
+/// to burn in the atmosphere. Motion is driven entirely by compositor
+/// keyframes tied to the moment the recording becomes ready.
 @MainActor
 final class Rocket {
     let layer = CALayer()
     let ship = CALayer()
     let flame = CALayer()
+    let satellite = CALayer()
     private(set) var active = false
     private var epoch: CFTimeInterval = 0
     private var environment = DropletEnvironment()
@@ -228,6 +309,7 @@ final class Rocket {
         ship.frame = layer.bounds
         ship.contents = RocketArt.ship
         ship.contentsGravity = .resize
+        ship.opacity = 0
         layer.addSublayer(ship)
 
         flame.bounds = ship.bounds
@@ -237,6 +319,12 @@ final class Rocket {
         flame.contentsGravity = .resize
         flame.opacity = 0
         ship.addSublayer(flame)
+
+        satellite.frame = layer.bounds
+        satellite.contents = RocketArt.satellite
+        satellite.contentsGravity = .resize
+        satellite.opacity = 0
+        layer.addSublayer(satellite)
     }
 
     func setScale(_ scale: CGFloat) { Self.applyScale(layer, scale) }
@@ -259,42 +347,56 @@ final class Rocket {
         active = false
         clearAnimations()
         layer.isHidden = true
+        ship.opacity = 0
         flame.opacity = 0
+        satellite.opacity = 0
     }
 
     private func apply() {
         clearAnimations()
         let rate = environment.frameRate(adaptive: false)
         let liftOff = epoch + RocketGeometry.launchDelay
+        layer.position = RocketGeometry.center
         layer.opacity = 1
+
         guard !environment.reduceMotion else {
-            let point = RocketGeometry.orbitPoint(RocketGeometry.stationaryParameter)
-            layer.position = CGPoint(x: RocketGeometry.center.x + point.x,
-                                     y: RocketGeometry.center.y + point.y)
-            ship.setAffineTransform(CGAffineTransform(rotationAngle: RocketGeometry.orbitTangentAngle(
-                RocketGeometry.stationaryParameter)))
+            ship.opacity = 0
+            ship.transform = CATransform3DIdentity
             flame.opacity = 0
+            let point = RocketGeometry.orbitPoint(RocketGeometry.stationaryParameter)
+            satellite.opacity = 1
+            satellite.position = CGPoint(x: RocketGeometry.center.x + point.x,
+                                         y: RocketGeometry.center.y + point.y)
+            satellite.setAffineTransform(CGAffineTransform(rotationAngle: RocketGeometry.orbitTangentAngle(
+                RocketGeometry.stationaryParameter)))
             appear(at: liftOff, rate: rate)
             return
         }
+
         ship.transform = CATransform3DIdentity
-        let center = RocketGeometry.center
+        ship.opacity = 0
+        flame.opacity = 0
+        satellite.transform = CATransform3DIdentity
+        satellite.opacity = 1
+
         let launch = RocketGeometry.launchKeyframes
         let orbit = RocketGeometry.orbitKeyframes
+        let descent = RocketGeometry.deorbitKeyframes
+        let insertion = liftOff + RocketGeometry.launchDuration
+        let burnEnd = insertion + RocketGeometry.deorbitDuration
 
-        layer.position = CGPoint(x: center.x + RocketGeometry.insertionPoint.x,
-                                 y: center.y + RocketGeometry.insertionPoint.y)
+        ship.position = launch.positions[0].pointValue
+        satellite.position = orbit.positions[0].pointValue
         appear(at: liftOff, rate: rate)
 
-        // The backwards fill keeps the ship waiting on the Earth's surface
-        // at its launch pose until the first minute has passed.
+        // The ship waits on the surface, then climbs to the release point.
         let ascent = CAKeyframeAnimation(keyPath: "position")
         ascent.values = launch.positions
         ascent.duration = RocketGeometry.launchDuration
         ascent.beginTime = liftOff
         ascent.fillMode = .backwards
         ascent.preferredFrameRateRange = rate
-        layer.add(ascent, forKey: "ascent")
+        ship.add(ascent, forKey: "ascent")
 
         let pitch = CAKeyframeAnimation(keyPath: "transform.rotation.z")
         pitch.values = launch.angles
@@ -304,14 +406,46 @@ final class Rocket {
         pitch.preferredFrameRateRange = rate
         ship.add(pitch, forKey: "pitch")
 
-        let insertion = liftOff + RocketGeometry.launchDuration
+        // After the release the booster peels away and dives into the atmosphere.
+        let descentTrack = CAKeyframeAnimation(keyPath: "position")
+        descentTrack.values = descent.positions
+        descentTrack.duration = RocketGeometry.deorbitDuration
+        descentTrack.beginTime = insertion
+        descentTrack.preferredFrameRateRange = rate
+        ship.add(descentTrack, forKey: "descent")
+
+        let tumble = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+        tumble.values = descent.angles
+        tumble.duration = RocketGeometry.deorbitDuration
+        tumble.beginTime = insertion
+        tumble.preferredFrameRateRange = rate
+        ship.add(tumble, forKey: "descent.rotation")
+
+        let total = RocketGeometry.launchDuration + RocketGeometry.deorbitDuration
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [1.0, 1.0, 1.0, 0.0]
+        fade.keyTimes = [0, NSNumber(value: RocketGeometry.launchDuration / total), 0.84, 1]
+        fade.duration = total
+        fade.beginTime = liftOff
+        fade.preferredFrameRateRange = rate
+        ship.add(fade, forKey: "descent.fade")
+
+        // The satellite appears at the release point and keeps orbiting Earth.
+        let release = CAKeyframeAnimation(keyPath: "opacity")
+        release.values = [0.0, 1.0]
+        release.duration = 0.18
+        release.beginTime = insertion
+        release.fillMode = .backwards
+        release.preferredFrameRateRange = rate
+        satellite.add(release, forKey: "release")
+
         let track = CAKeyframeAnimation(keyPath: "position")
         track.values = orbit.positions
         track.duration = RocketGeometry.orbitDuration
         track.beginTime = insertion
         track.repeatCount = .infinity
         track.preferredFrameRateRange = rate
-        layer.add(track, forKey: "orbit")
+        satellite.add(track, forKey: "orbit")
 
         let spin = CAKeyframeAnimation(keyPath: "transform.rotation.z")
         spin.values = orbit.angles
@@ -319,11 +453,10 @@ final class Rocket {
         spin.beginTime = insertion
         spin.repeatCount = .infinity
         spin.preferredFrameRateRange = rate
-        ship.add(spin, forKey: "spin")
+        satellite.add(spin, forKey: "spin")
 
-        // Ignite, hold a shimmering flame, then cut off at insertion.
+        // Lift-off flame, then a re-entry burn as the ship meets the air.
         let cutoff = RocketGeometry.launchDuration + 0.22
-        flame.opacity = 0
         let burn = CAKeyframeAnimation(keyPath: "opacity")
         burn.values = (0...40).map { index -> Double in
             let t = cutoff * Double(index) / 40
@@ -342,10 +475,19 @@ final class Rocket {
         burn.beginTime = liftOff
         burn.preferredFrameRateRange = rate
         flame.add(burn, forKey: "burn")
+
+        let reentryStart = insertion + RocketGeometry.deorbitDuration * 0.68
+        let reentry = CAKeyframeAnimation(keyPath: "opacity")
+        reentry.values = [0.0, 0.5, 1.0, 0.55, 0.0]
+        reentry.keyTimes = [0, 0.3, 0.62, 0.84, 1]
+        reentry.duration = burnEnd - reentryStart
+        reentry.beginTime = reentryStart
+        reentry.preferredFrameRateRange = rate
+        flame.add(reentry, forKey: "reentry")
     }
 
-    /// The rocket stays hidden for the first minute, then fades in as it
-    /// lifts off.
+    /// The rocket stays hidden for the first three minutes, then fades in
+    /// as it lifts off.
     private func appear(at liftOff: CFTimeInterval, rate: CAFrameRateRange) {
         let appear = CAKeyframeAnimation(keyPath: "opacity")
         appear.values = [0.0, 1.0]

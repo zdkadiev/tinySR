@@ -9,8 +9,7 @@ import QuartzCore
 final class OrbitClock {
     let planet = CALayer()
     let dust = CALayer()
-    private let dustWarm = CAShapeLayer()
-    private let dustBright = CAShapeLayer()
+    private let dustRings: [CAShapeLayer] = (0..<4).map { _ in CAShapeLayer() }
     private let globe = CAGradientLayer()
     private let land = CAShapeLayer()
     private let clouds = CAShapeLayer()
@@ -18,6 +17,7 @@ final class OrbitClock {
     private let sunlight = CALayer()
     private let track = CAKeyframeAnimation(keyPath: "position")
     private var epoch = 0.0
+    private var birth = DropletGeometry.center
 
     init() {
         planet.bounds = CGRect(x: 0, y: 0, width: 16, height: 16)
@@ -52,20 +52,21 @@ final class OrbitClock {
         clouds.fillColor = NSColor.white.withAlphaComponent(0.92).cgColor
         sunlight.contents = Earth.sunlight
 
-        dust.bounds = CGRect(x: 0, y: 0, width: 32, height: 32)
+        dust.bounds = DropletGeometry.bounds
+        dust.position = DropletGeometry.center
         dust.opacity = 0
-        for layer in [dustWarm, dustBright] {
-            layer.frame = dust.bounds
-            layer.shadowColor = NSColor.black.cgColor
-            layer.shadowOpacity = 0.4
-            layer.shadowRadius = 0.6
-            layer.shadowOffset = CGSize(width: 0, height: -0.3)
-            dust.addSublayer(layer)
+        let fills = [OKLCH(0.95, 0.08, 96).color, OKLCH(0.88, 0.16, 84).color,
+                     OKLCH(0.83, 0.18, 70).color, OKLCH(0.9, 0.14, 88).color]
+        for (index, ring) in dustRings.enumerated() {
+            ring.frame = dust.bounds
+            ring.path = Self.dustRing(index: index)
+            ring.fillColor = fills[index]
+            ring.shadowColor = NSColor.black.cgColor
+            ring.shadowOpacity = 0.5
+            ring.shadowRadius = 0.75
+            ring.shadowOffset = CGSize(width: 0, height: -0.3)
+            dust.addSublayer(ring)
         }
-        dustWarm.path = Self.dustPath(warm: true)
-        dustWarm.fillColor = OKLCH(0.86, 0.18, 78).color
-        dustBright.path = Self.dustPath(warm: false)
-        dustBright.fillColor = OKLCH(0.96, 0.07, 96).color
 
         var times = [NSNumber]()
         for second in 0..<60 {
@@ -97,36 +98,42 @@ final class OrbitClock {
         return positions
     }
 
-    /// Warm motes and brighter sparks scattered around the spot where Earth
-    /// condenses. They stay inside the top edge of the panel at every seed.
-    private static func dustPath(warm: Bool) -> CGPath {
+    /// Four belts of sun dust at increasing orbital radii. Inner belts hold
+    /// tighter, faster orbits; the sprites share the sun's centre.
+    private static let dustRadii: [Double] = [18, 24, 30, 36]
+    private static let dustTurns: [Double] = [8, 5, 3, 2]
+
+    private static func dustRing(index: Int) -> CGPath {
         let path = CGMutablePath()
-        let count = warm ? 26 : 16
-        let center = CGPoint(x: 16, y: 16)
-        for index in 0..<count {
-            let i = Double(index) + (warm ? 0 : 7)
-            let angle = i * 2.3999632297 + 0.3 * sin(i * 1.7)
-            let radius = 3.2 + (warm ? 7.3 : 6.6) * (0.5 + 0.5 * sin(i * 2.31 + 0.7))
-            let size = (warm ? 0.42 : 0.28) + (warm ? 0.55 : 0.4) * (0.5 + 0.5 * cos(i * 1.57 + 0.3))
-            let x = center.x + radius * cos(angle)
-            let y = center.y + radius * sin(angle)
+        let center = DropletGeometry.center
+        let radius = dustRadii[index]
+        let count = [16, 20, 24, 24][index]
+        for i in 0..<count {
+            let t = Double(i) + Double(index) * 3.1
+            let angle = 2 * .pi * Double(i) / Double(count) + 0.28 * sin(t * 1.9)
+            let orbit = radius + 0.9 * sin(t * 2.3 + 0.6)
+            let size = 0.42 + 0.68 * (0.5 + 0.5 * cos(t * 1.57 + 0.3))
+            let x = center.x + orbit * cos(angle)
+            let y = center.y + orbit * sin(angle)
             path.addEllipse(in: CGRect(x: x - size / 2, y: y - size / 2, width: size, height: size))
         }
         return path
     }
 
     func setScale(_ scale: CGFloat) {
-        for layer in [globe, land, clouds, ice, dustWarm, dustBright] { layer.contentsScale = scale }
+        for layer in [globe, land, clouds, ice] + dustRings { layer.contentsScale = scale }
     }
 
     func start(in environment: DropletEnvironment, seed: Double = 0) {
         epoch = CACurrentMediaTime()
         let positions = Self.orbit(seed: seed)
         track.values = positions
-        planet.position = positions[0].pointValue
+        birth = positions[0].pointValue
+        planet.position = birth
         planet.opacity = 1
         planet.transform = CATransform3DIdentity
-        dust.position = positions[0].pointValue
+        dust.position = birth
+        dust.transform = CATransform3DIdentity
         dust.opacity = 0
         refresh(environment)
     }
@@ -136,6 +143,7 @@ final class OrbitClock {
         planet.removeAnimation(forKey: "formation.opacity")
         planet.removeAnimation(forKey: "formation.scale")
         dust.removeAllAnimations()
+        for ring in dustRings { ring.removeAllAnimations() }
         sunlight.removeAnimation(forKey: "transform.rotation.z")
         land.removeAnimation(forKey: "path")
         clouds.removeAnimation(forKey: "path")
@@ -197,8 +205,8 @@ final class OrbitClock {
         planet.add(grow, forKey: "formation.scale")
 
         let veil = CAKeyframeAnimation(keyPath: "opacity")
-        veil.values = [0.0, 1.0, 0.92, 0.5, 0.0]
-        veil.keyTimes = [0, 0.08, 0.52, 0.8, 1]
+        veil.values = [0.0, 1.0, 0.95, 0.72, 0.0]
+        veil.keyTimes = [0, 0.07, 0.55, 0.86, 1]
         veil.timingFunctions = Array(repeating: ease, count: 4)
         veil.duration = duration
         veil.beginTime = begin
@@ -206,23 +214,39 @@ final class OrbitClock {
         veil.preferredFrameRateRange = rate
         dust.add(veil, forKey: "formation.opacity")
 
-        let swirl = CAKeyframeAnimation(keyPath: "transform.rotation.z")
-        swirl.values = [0.0, 2.7]
-        swirl.duration = duration
-        swirl.beginTime = begin
-        swirl.fillMode = .backwards
-        swirl.preferredFrameRateRange = rate
-        dust.add(swirl, forKey: "formation.rotation")
+        // The belts circle the sun under gravity while the whole disk drifts
+        // toward Earth's birth spot and contracts into it.
+        for (index, ring) in dustRings.enumerated() {
+            let turns = Self.dustTurns[index]
+            let orbit = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+            orbit.values = (0...Int(turns)).map { -2 * Double.pi * Double($0) }
+            orbit.keyTimes = (0...Int(turns)).map { NSNumber(value: Double($0) / turns) }
+            orbit.duration = duration
+            orbit.beginTime = begin
+            orbit.preferredFrameRateRange = rate
+            ring.add(orbit, forKey: "formation.orbit")
+        }
 
-        let gather = CAKeyframeAnimation(keyPath: "transform.scale")
-        gather.values = [1.12, 1.02, 0.74, 0.24]
-        gather.keyTimes = [0, 0.18, 0.7, 1]
+        let gather = CAKeyframeAnimation(keyPath: "position")
+        gather.values = [NSValue(point: DropletGeometry.center), NSValue(point: DropletGeometry.center),
+                         NSValue(point: birth), NSValue(point: birth)]
+        gather.keyTimes = [0, 0.45, 0.94, 1]
         gather.timingFunctions = [ease, ease, ease]
         gather.duration = duration
         gather.beginTime = begin
         gather.fillMode = .backwards
         gather.preferredFrameRateRange = rate
-        dust.add(gather, forKey: "formation.scale")
+        dust.add(gather, forKey: "formation.gather")
+
+        let contract = CAKeyframeAnimation(keyPath: "transform.scale")
+        contract.values = [1.0, 1.02, 0.66, 0.13]
+        contract.keyTimes = [0, 0.4, 0.78, 1]
+        contract.timingFunctions = [ease, ease, ease]
+        contract.duration = duration
+        contract.beginTime = begin
+        contract.fillMode = .backwards
+        contract.preferredFrameRateRange = rate
+        dust.add(contract, forKey: "formation.scale")
     }
 
     private func spin(_ layer: CAShapeLayer, through frames: [CGPath], duration: Double) {
@@ -238,6 +262,7 @@ final class OrbitClock {
     func stop() {
         planet.removeAllAnimations()
         dust.removeAllAnimations()
+        for ring in dustRings { ring.removeAllAnimations() }
         sunlight.removeAllAnimations()
         land.removeAllAnimations()
         clouds.removeAllAnimations()

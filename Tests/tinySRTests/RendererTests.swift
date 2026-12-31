@@ -405,48 +405,72 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
     droplet.stop()
 }
 
-@MainActor @Test func rocketLaunchesFromTheSurfaceAndSettlesIntoATiltedOrbit() throws {
+@MainActor @Test func rocketLaunchesReleasesASatelliteAndBurnsInTheAtmosphere() throws {
     let rocket = Rocket()
     let origin = CACurrentMediaTime()
     rocket.start(in: DropletEnvironment(), at: origin)
     defer { rocket.stop() }
 
     let appear = try #require(rocket.layer.animation(forKey: "appear") as? CAKeyframeAnimation)
-    let ascent = try #require(rocket.layer.animation(forKey: "ascent") as? CAKeyframeAnimation)
-    let orbit = try #require(rocket.layer.animation(forKey: "orbit") as? CAKeyframeAnimation)
+    let ascent = try #require(rocket.ship.animation(forKey: "ascent") as? CAKeyframeAnimation)
     let pitch = try #require(rocket.ship.animation(forKey: "pitch") as? CAKeyframeAnimation)
-    let spin = try #require(rocket.ship.animation(forKey: "spin") as? CAKeyframeAnimation)
+    let descent = try #require(rocket.ship.animation(forKey: "descent") as? CAKeyframeAnimation)
+    let tumble = try #require(rocket.ship.animation(forKey: "descent.rotation") as? CAKeyframeAnimation)
+    let fade = try #require(rocket.ship.animation(forKey: "descent.fade") as? CAKeyframeAnimation)
+    let release = try #require(rocket.satellite.animation(forKey: "release") as? CAKeyframeAnimation)
+    let orbit = try #require(rocket.satellite.animation(forKey: "orbit") as? CAKeyframeAnimation)
+    let spin = try #require(rocket.satellite.animation(forKey: "spin") as? CAKeyframeAnimation)
 
-    #expect(ascent.keyPath == "position" && orbit.keyPath == "position")
-    #expect(appear.keyPath == "opacity")
-    #expect(pitch.keyPath == "transform.rotation.z" && spin.keyPath == "transform.rotation.z")
-    #expect(appear.beginTime == origin + RocketGeometry.launchDelay)
+    let liftOff = origin + RocketGeometry.launchDelay
+    let insertion = liftOff + RocketGeometry.launchDuration
+    #expect(appear.keyPath == "opacity" && appear.beginTime == liftOff)
     #expect(appear.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
     #expect(appear.values as? [Double] == [0, 1])
     #expect(rocket.layer.opacity == 1)
-    #expect(ascent.beginTime == origin + RocketGeometry.launchDelay)
-    #expect(pitch.beginTime == ascent.beginTime)
+
+    #expect(ascent.keyPath == "position" && pitch.keyPath == "transform.rotation.z")
+    #expect(ascent.beginTime == liftOff && pitch.beginTime == liftOff)
     #expect(ascent.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
     #expect(pitch.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
-    #expect(abs(orbit.beginTime - ascent.beginTime - RocketGeometry.launchDuration) < 0.0001)
-    #expect(spin.beginTime == orbit.beginTime)
     #expect(ascent.duration == RocketGeometry.launchDuration)
-    #expect(orbit.duration == RocketGeometry.orbitDuration)
+    #expect(descent.keyPath == "position" && descent.duration == RocketGeometry.deorbitDuration)
+    #expect(tumble.keyPath == "transform.rotation.z")
+    #expect(abs(descent.beginTime - insertion) < 0.0001)
+    #expect(abs(tumble.beginTime - insertion) < 0.0001)
+
+    // The ship's visibility covers launch and descent, then ends as it burns up.
+    #expect(fade.keyPath == "opacity" && fade.beginTime == liftOff)
+    #expect(fade.duration == RocketGeometry.launchDuration + RocketGeometry.deorbitDuration)
+    let visible = try #require(fade.values as? [Double])
+    #expect(visible.first == 1 && visible.last == 0)
+    #expect(rocket.ship.opacity == 0)
+    #expect(rocket.flame.opacity == 0)
+    #expect(rocket.satellite.opacity == 1)
+
+    // The satellite is released at the release point and circles Earth.
+    #expect(orbit.keyPath == "position" && orbit.beginTime == insertion)
+    #expect(spin.keyPath == "transform.rotation.z" && spin.beginTime == insertion)
+    #expect(orbit.duration == RocketGeometry.orbitDuration && spin.duration == RocketGeometry.orbitDuration)
     #expect(orbit.repeatCount == .infinity && spin.repeatCount == .infinity)
     #expect(orbit.preferredFrameRateRange.preferred == 60)
+    #expect(release.keyPath == "opacity" && release.beginTime == insertion)
+    #expect(release.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
+    #expect(release.values as? [Double] == [0, 1])
 
     let center = RocketGeometry.center
     let launch = try #require(ascent.values as? [NSValue]).map(\.pointValue)
     let track = try #require(orbit.values as? [NSValue]).map(\.pointValue)
-    let start = launch[0], entry = try #require(launch.last)
+    let fall = try #require(descent.values as? [NSValue]).map(\.pointValue)
+    let start = launch[0], releasePoint = try #require(launch.last)
     let startDistance = hypot(start.x - center.x, start.y - center.y)
     #expect(abs(startDistance - RocketGeometry.launchRadius) < 0.001)
     #expect(startDistance > Earth.radius && startDistance < Earth.radius + 3)
-    #expect(hypot(entry.x - center.x, entry.y - center.y) > startDistance + 2)
-    #expect(hypot(entry.x - track[0].x, entry.y - track[0].y) < 0.001)
+    #expect(hypot(releasePoint.x - center.x, releasePoint.y - center.y) > startDistance + 2)
+    #expect(hypot(releasePoint.x - track[0].x, releasePoint.y - track[0].y) < 0.001)
     #expect(track.first == track.last)
     try #require(track.count == RocketGeometry.orbitSamples + 1)
 
+    // The satellite's orbit lies on the tilted ellipse outside the globe.
     let tilt = RocketGeometry.tilt
     let a = RocketGeometry.semiMajor, b = RocketGeometry.semiMinor
     for point in track {
@@ -457,19 +481,41 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
         #expect(hypot(x, y) > Earth.radius + 1.5)
     }
 
+    // The booster starts falling at the release point and ends in the atmosphere.
+    #expect(fall.count == RocketGeometry.deorbitSamples + 1)
+    #expect(hypot(fall[0].x - releasePoint.x, fall[0].y - releasePoint.y) < 0.001)
+    let burnPoint = try #require(fall.last)
+    let burnDistance = hypot(burnPoint.x - center.x, burnPoint.y - center.y)
+    #expect(abs(burnDistance - RocketGeometry.entryRadius) < 0.001)
+    #expect(burnDistance > Earth.radius && burnDistance < Earth.radius + 0.5)
+    #expect(fall.allSatisfy { hypot($0.x - center.x, $0.y - center.y) >= RocketGeometry.entryRadius - 0.001 })
+    #expect(fall.allSatisfy {
+        hypot($0.x - center.x, $0.y - center.y) < hypot(releasePoint.x - center.x, releasePoint.y - center.y) + 0.5
+    })
+
     let pitchAngles = try #require(pitch.values as? [Double])
     let orbitAngles = try #require(spin.values as? [Double])
+    let descentAngles = try #require(tumble.values as? [Double])
     #expect(abs(pitchAngles[0] - RocketGeometry.launchAngle) < 0.001)
     #expect(abs(try #require(pitchAngles.last) - orbitAngles[0]) < 0.001)
+    #expect(abs(try #require(descentAngles.first) - orbitAngles[0]) < 0.001)
     #expect(abs(try #require(orbitAngles.last) - (orbitAngles[0] - 2 * .pi)) < 0.001)
 
+    // Flames burn at lift-off and again on re-entry.
     let burn = try #require(rocket.flame.animation(forKey: "burn") as? CAKeyframeAnimation)
-    #expect(burn.keyPath == "opacity" && burn.beginTime == ascent.beginTime)
+    #expect(burn.keyPath == "opacity" && burn.beginTime == liftOff)
     #expect(burn.duration > RocketGeometry.launchDuration)
     let glow = try #require(burn.values as? [Double])
     #expect(try #require(glow.first) < 0.3)
     #expect(try #require(glow.max()) <= 1 && (try #require(glow.max())) > 0.8)
     #expect(try #require(glow.last).isZero)
+    let reentry = try #require(rocket.flame.animation(forKey: "reentry") as? CAKeyframeAnimation)
+    #expect(reentry.keyPath == "opacity")
+    #expect(reentry.beginTime > insertion)
+    #expect(abs(reentry.beginTime + reentry.duration - (insertion + RocketGeometry.deorbitDuration)) < 0.0001)
+    let reentryGlow = try #require(reentry.values as? [Double])
+    #expect(reentryGlow.first == 0 && reentryGlow.last == 0)
+    #expect(try #require(reentryGlow.max()) == 1)
 }
 
 @MainActor @Test func rocketOrbitFitsInsideTheRecordingPanel() throws {
@@ -481,6 +527,8 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
     let extentX = try #require(points.map { abs($0.x) }.max()) + 2.8
     #expect(extentY < 12)
     #expect(extentX < 16)
+    let fall = RocketGeometry.deorbitFrames().positions
+    #expect(fall.allSatisfy { hypot($0.x, $0.y) <= RocketGeometry.semiMajor })
 }
 
 @MainActor @Test func rocketHonoursMotionPreferencesAndStopsCleanly() {
@@ -490,30 +538,34 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
         .allSatisfy { $0.keyPath == "opacity" })
     #expect(rocket.layer.animation(forKey: "appear") != nil)
     #expect(!rocket.layer.isHidden)
-    #expect(rocket.layer.position != RocketGeometry.center)
-    #expect(rocket.ship.transform.m12 != 0)
+    #expect(rocket.ship.opacity == 0)
+    #expect(rocket.satellite.opacity == 1)
+    #expect(rocket.satellite.position != RocketGeometry.center)
+    #expect(rocket.satellite.transform.m12 != 0)
 
     rocket.refresh(DropletEnvironment())
-    let orbit = rocket.layer.animation(forKey: "orbit") as? CAKeyframeAnimation
+    let orbit = rocket.satellite.animation(forKey: "orbit") as? CAKeyframeAnimation
     #expect(orbit != nil)
-    #expect(rocket.ship.animation(forKey: "spin") != nil)
+    #expect(rocket.satellite.animation(forKey: "spin") != nil)
 
     let epoch = orbit?.beginTime
     var lowPower = DropletEnvironment(lowPower: true)
     lowPower.maximumFPS = 120
     rocket.refresh(lowPower)
-    let refreshed = rocket.layer.animation(forKey: "orbit") as? CAKeyframeAnimation
+    let refreshed = rocket.satellite.animation(forKey: "orbit") as? CAKeyframeAnimation
     #expect(refreshed?.beginTime == epoch)
     #expect(refreshed?.preferredFrameRateRange.preferred == 60)
 
     rocket.refresh(DropletEnvironment(reduceMotion: true))
     #expect(animations(rocket.layer).compactMap { $0 as? CAPropertyAnimation }
         .allSatisfy { $0.keyPath == "opacity" })
-    #expect(rocket.ship.transform.m12 != 0)
+    #expect(rocket.satellite.transform.m12 != 0)
+    #expect(rocket.ship.opacity == 0)
 
     rocket.stop()
     #expect(!rocket.active && rocket.layer.isHidden)
     #expect(animations(rocket.layer).isEmpty)
+    #expect(rocket.satellite.opacity == 0)
 }
 
 @MainActor @Test func recordingRocketLaunchesOnlyWhenEarthAppearsAndStopsWithIt() throws {
@@ -573,18 +625,42 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
     #expect(grow.beginTime == appear.beginTime)
     #expect(grow.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
 
-    // Dust gathers around Earth's birth spot, swirls and contracts before vanishing.
+    // Dust belts circle the sun under gravity, then the disk drifts to
+    // Earth's birth spot and contracts as Earth condenses.
     #expect(clock.dust.opacity == 0)
     let veil = try #require(clock.dust.animation(forKey: "formation.opacity") as? CAKeyframeAnimation)
     #expect(veil.beginTime == appear.beginTime)
     #expect(veil.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
     let dustOpacity = try #require(veil.values as? [Double])
     #expect(dustOpacity.first == 0 && dustOpacity.last == 0 && (dustOpacity.max() ?? 0) > 0.8)
-    let swirl = try #require(clock.dust.animation(forKey: "formation.rotation") as? CAKeyframeAnimation)
-    #expect(swirl.beginTime == appear.beginTime)
-    let gather = try #require(clock.dust.animation(forKey: "formation.scale") as? CAKeyframeAnimation)
-    let gathering = try #require(gather.values as? [Double])
-    #expect(try #require(gathering.first) > (try #require(gathering.last)))
+    let rings = try #require(clock.dust.sublayers)
+    #expect(rings.count == 4)
+    var periods = [Double]()
+    for ring in rings {
+        let box = try #require((ring as? CAShapeLayer)?.path).boundingBoxOfPath
+        #expect(abs(box.midX - DropletGeometry.center.x) < 2.5)
+        #expect(abs(box.midY - DropletGeometry.center.y) < 2.5)
+        let orbit = try #require(ring.animation(forKey: "formation.orbit") as? CAKeyframeAnimation)
+        #expect(orbit.beginTime == appear.beginTime && orbit.duration == appear.duration)
+        #expect(orbit.repeatCount == 0)
+        let values = try #require(orbit.values as? [Double])
+        let keyTimes = try #require(orbit.keyTimes)
+        #expect(values.count >= 3 && keyTimes.count == values.count)
+        #expect(values.first == 0 && values.allSatisfy { $0 <= 0 })
+        let turns = -Double(try #require(values.last)) / (2 * .pi)
+        #expect(turns >= 1 && abs(turns - turns.rounded()) < 0.0001)
+        periods.append(orbit.duration / turns)
+    }
+    // Inner belts orbit faster than outer belts.
+    #expect(zip(periods, periods.dropFirst()).allSatisfy { $0 < $1 })
+    let gather = try #require(clock.dust.animation(forKey: "formation.gather") as? CAKeyframeAnimation)
+    let path = try #require(gather.values as? [NSValue]).map(\.pointValue)
+    #expect(gather.keyPath == "position" && gather.beginTime == appear.beginTime)
+    #expect(gather.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
+    #expect(path.first == DropletGeometry.center && path.last == clock.dust.position)
+    let contract = try #require(clock.dust.animation(forKey: "formation.scale") as? CAKeyframeAnimation)
+    let contraction = try #require(contract.values as? [Double])
+    #expect(try #require(contraction.first) > (try #require(contraction.last)))
 
     // The orbit and its turns begin only once Earth has formed.
     let track = try #require(clock.planet.animation(forKey: "position") as? CAKeyframeAnimation)
