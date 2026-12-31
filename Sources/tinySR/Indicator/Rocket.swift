@@ -6,9 +6,9 @@ import QuartzCore
 /// planet centre, in the planet's own coordinate space.
 @MainActor enum RocketGeometry {
     static let center = CGPoint(x: 8, y: 8)
+    static let launchDelay = 60.0
     static let launchDuration = 1.5
     static let orbitDuration = 5.0
-    static let fadeDuration = 0.55
     static let semiMajor = 13.2
     static let semiMinor = 9.8
     static let tilt = 0.2
@@ -16,7 +16,6 @@ import QuartzCore
     static let launchRadius = Earth.radius + 1.15
     static let launchSamples = 48
     static let orbitSamples = 120
-    static let trailOpacity: Float = 0.62
     static let stationaryParameter = insertionParameter - 0.9
 
     private static let reach = 3.1
@@ -120,20 +119,6 @@ import QuartzCore
                 frames.angles)
     }()
 
-    /// A dotted track around the planet that fades in once the rocket
-    /// reaches orbit.
-    static let trailPath: CGPath = {
-        let path = CGMutablePath()
-        let count = 72
-        for index in 0...count {
-            let theta = 2 * .pi * Double(index) / Double(count)
-            let point = orbitPoint(theta)
-            let location = CGPoint(x: center.x + point.x, y: center.y + point.y)
-            if index == 0 { path.move(to: location) } else { path.addLine(to: location) }
-        }
-        path.closeSubpath()
-        return path
-    }()
 }
 
 /// Pre-rendered sprites for the rocket. A single ship layer and a single
@@ -229,7 +214,6 @@ final class Rocket {
     let layer = CALayer()
     let ship = CALayer()
     let flame = CALayer()
-    let trail = CAShapeLayer()
     private(set) var active = false
     private var epoch: CFTimeInterval = 0
     private var environment = DropletEnvironment()
@@ -240,20 +224,6 @@ final class Rocket {
         layer.bounds = CGRect(x: 0, y: 0, width: 16, height: 16)
         layer.position = RocketGeometry.center
         layer.isHidden = true
-
-        trail.frame = layer.bounds
-        trail.path = RocketGeometry.trailPath
-        trail.fillColor = nil
-        trail.strokeColor = OKLCH(0.93, 0.06, 210).color
-        trail.lineWidth = 0.5
-        trail.lineCap = .round
-        trail.lineDashPattern = [1.1, 1.7]
-        trail.opacity = 0
-        trail.shadowColor = NSColor.black.cgColor
-        trail.shadowOpacity = 0.45
-        trail.shadowRadius = 0.7
-        trail.shadowOffset = CGSize(width: 0, height: -0.35)
-        layer.addSublayer(trail)
 
         ship.frame = layer.bounds
         ship.contents = RocketArt.ship
@@ -289,7 +259,6 @@ final class Rocket {
         active = false
         clearAnimations()
         layer.isHidden = true
-        trail.opacity = 0
         flame.opacity = 0
     }
 
@@ -301,7 +270,6 @@ final class Rocket {
                                      y: RocketGeometry.center.y + point.y)
             ship.setAffineTransform(CGAffineTransform(rotationAngle: RocketGeometry.orbitTangentAngle(
                 RocketGeometry.stationaryParameter)))
-            trail.opacity = RocketGeometry.trailOpacity
             flame.opacity = 0
             return
         }
@@ -313,22 +281,27 @@ final class Rocket {
 
         layer.position = CGPoint(x: center.x + RocketGeometry.insertionPoint.x,
                                  y: center.y + RocketGeometry.insertionPoint.y)
+        let liftOff = epoch + RocketGeometry.launchDelay
 
+        // The backwards fill keeps the ship waiting on the Earth's surface
+        // at its launch pose until the first minute has passed.
         let ascent = CAKeyframeAnimation(keyPath: "position")
         ascent.values = launch.positions
         ascent.duration = RocketGeometry.launchDuration
-        ascent.beginTime = epoch
+        ascent.beginTime = liftOff
+        ascent.fillMode = .backwards
         ascent.preferredFrameRateRange = rate
         layer.add(ascent, forKey: "ascent")
 
         let pitch = CAKeyframeAnimation(keyPath: "transform.rotation.z")
         pitch.values = launch.angles
         pitch.duration = RocketGeometry.launchDuration
-        pitch.beginTime = epoch
+        pitch.beginTime = liftOff
+        pitch.fillMode = .backwards
         pitch.preferredFrameRateRange = rate
         ship.add(pitch, forKey: "pitch")
 
-        let insertion = epoch + RocketGeometry.launchDuration
+        let insertion = liftOff + RocketGeometry.launchDuration
         let track = CAKeyframeAnimation(keyPath: "position")
         track.values = orbit.positions
         track.duration = RocketGeometry.orbitDuration
@@ -344,15 +317,6 @@ final class Rocket {
         spin.repeatCount = .infinity
         spin.preferredFrameRateRange = rate
         ship.add(spin, forKey: "spin")
-
-        trail.opacity = RocketGeometry.trailOpacity
-        let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [0.0, Double(RocketGeometry.trailOpacity)]
-        fade.duration = RocketGeometry.fadeDuration
-        fade.beginTime = insertion - RocketGeometry.fadeDuration * 0.55
-        fade.fillMode = .backwards
-        fade.preferredFrameRateRange = rate
-        trail.add(fade, forKey: "fade")
 
         // Ignite, hold a shimmering flame, then cut off at insertion.
         let cutoff = RocketGeometry.launchDuration + 0.22
@@ -372,7 +336,7 @@ final class Rocket {
             return t >= cutoff ? 0 : envelope * shimmer
         }
         burn.duration = cutoff
-        burn.beginTime = epoch
+        burn.beginTime = liftOff
         burn.preferredFrameRateRange = rate
         flame.add(burn, forKey: "burn")
     }
