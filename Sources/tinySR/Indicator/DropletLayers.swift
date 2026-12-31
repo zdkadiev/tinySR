@@ -45,6 +45,7 @@ struct DropletLayers {
         body.frame = bounds
         root.addSublayer(body)
         // Keep the planet round and its clock independent of speech deformation.
+        root.addSublayer(clock.dust)
         root.addSublayer(clock.planet)
         clock.planet.addSublayer(rocket.layer)
         for layer in [halo, corona, liquid, rim, heart] {

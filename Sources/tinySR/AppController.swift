@@ -241,7 +241,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     guard elapsed < 2 || state.frames > 0 else { throw SpeechError.audioUnavailable }
                     if state.frames > 0 && !session.ready {
                         // Engine startup can return before the tap supplies audio.
-                        // Earth marks the first captured samples.
+                        // The brighter sun marks the first captured samples.
                         session.ready = true
                         setIcon("record.circle.fill", title: "Recording · Click to discard")
                         indicator.ready()

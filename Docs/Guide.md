@@ -6,7 +6,7 @@ Offline dictation for macOS. One global shortcut inserts speech into the focused
 
 1. Open `~/Applications/tinySR.app`. tinySR asks for Accessibility access at startup if it needs it. Approve access in System Settings so it can type into the focused editor. Without access, dictation goes to the clipboard.
 2. Click the dot in the menu bar and click **Allow** beside Microphone. Choose **Auto** to detect English or Russian. tinySR checks again after confirmed speech boundaries. When uncertain, it keeps the previous language. In editors that allow revisions, tinySR can correct the initial choice when you finish. Select 🇺🇸 English or 🇷🇺 Russian to fix the language for short phrases.
-3. Focus an editor. The default shortcut is **⌥ Space**. In **Toggle** mode (the default), press once to start, wait for Earth to appear, then speak. Press again to finish. Select **Hold to talk** to record while holding the shortcut and finish on release. Live and On Release stop at five minutes. The sun shows reminders with 30 and 10 seconds remaining.
+3. Focus an editor. The default shortcut is **⌥ Space**. In **Toggle** mode (the default), press once to start, wait for the sun to brighten, then speak. Press again to finish. Select **Hold to talk** to record while holding the shortcut and finish on release. Live and On Release stop at five minutes. The sun shows reminders with 30 and 10 seconds remaining.
 4. Choose **Live** (the default) to type as you speak, **On Release** to insert the full transcript once recording stops, or **Continuous** for longer dictation. In **Toggle** mode, the second press ends the recording. **Dictation sounds** plays one tone when the microphone is ready and another when it stops.
 
 ## Shortcuts
@@ -39,7 +39,7 @@ Choose **Continuous** with either Toggle or Hold to talk. The microphone stays o
 
 ## Headsets and microphone selection
 
-Select your headset under **System Settings → Sound → Input** before recording. tinySR uses the Mac’s selected microphone in all three modes. A Bluetooth headset can play stereo audio at a different sample rate from its microphone. tinySR opens a dedicated input queue for Bluetooth microphones so playback changes do not reconfigure the recording engine. Wait for Earth to appear beside the sun before speaking.
+Select your headset under **System Settings → Sound → Input** before recording. tinySR uses the Mac’s selected microphone in all three modes. A Bluetooth headset can play stereo audio at a different sample rate from its microphone. tinySR opens a dedicated input queue for Bluetooth microphones so playback changes do not reconfigure the recording engine. Wait for the sun to brighten before speaking.
 
 If the selected microphone changes or capture stops, tinySR processes the valid audio it has already received. It never switches to a fallback microphone during a recording. Start a new recording to use another input.
 
@@ -61,9 +61,9 @@ Choose **Undo last** in the menu or set an optional shortcut in **Advanced…**.
 
 The sun breathes from the center out. Speech expands the corona horizontally while the textured disk stays round. The three speech bands drive the disk, curling flames, and glow independently. Colors converge during transcription. Successful delivery ends with a pulse and fade. The **Dictation sounds** switch controls the two recording cues. It defaults to on and respects an existing mute setting. tinySR plays the installed macOS dictation sounds at system volume and falls back to Bottle and Pop. If you stop quickly, the start tone finishes before the stop tone plays. With Bluetooth headphones, the stop tone briefly waits for the audio output to switch back to stereo. Transcription continues during that wait. Cancellation stays silent.
 
-Earth marks the first captured samples. It starts at twelve o’clock, eases clockwise one tick each second and completes a lap every minute. The orbit's tilt and proportions vary between recordings. The globe turns on an inclined axis with independently drifting clouds and a sunlit hemisphere. The panel is click-through and never takes keyboard focus.
+The brighter sun marks the first captured samples. For the first minute of recording only the sun is shown. Through the second and third minutes Earth condenses from dust around the sun, then takes its place at twelve o’clock, eases clockwise one tick each second and completes a lap every minute. The orbit's tilt and proportions vary between recordings. The globe turns on an inclined axis with independently drifting clouds and a sunlit hemisphere. From the fourth minute a small rocket launches from Earth and keeps orbiting it while recording continues. The panel is click-through and never takes keyboard focus.
 
-The indicator follows local time, appearance, Low Power Mode, Reduce Motion, Reduce Transparency, and Increase Contrast. Reduce Motion keeps Earth still and shows speech through light changes. The built-in display's backlight influences the palette when macOS exposes it through IOKit. Other displays use neutral brightness.
+The indicator follows local time, appearance, Low Power Mode, Reduce Motion, Reduce Transparency, and Increase Contrast. Reduce Motion keeps Earth still, replaces the dust swirl with a plain fade and shows a stationary rocket after lift-off instead of a launch, while speech appears through light changes. The built-in display's backlight influences the palette when macOS exposes it through IOKit. Other displays use neutral brightness.
 
 ### Preview without installing
 

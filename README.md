@@ -18,7 +18,7 @@ The first build downloads the speech models. Dictation runs on your Mac without 
 ## Use
 
 1. Allow **Microphone** access to record and **Accessibility** access to type into other apps.
-2. Place the cursor in an editor. Press **⌥ Space** and start speaking when Earth appears beside the sun.
+2. Place the cursor in an editor. Press **⌥ Space** and start speaking. The indicator shows the sun for the first minute, Earth then gathers from sun dust, and from the fourth minute a rocket launches from Earth and orbits it.
 3. Press **⌥ Space** again to finish. Click the menu bar dot to change the shortcut, language or recording mode.
 
 **Auto** detects English or Russian. In **Live**, switch fields or apps while recording to dictate the next phrase there. In **On Release**, the full transcript goes into the field focused when you stop. **Continuous** keeps recording across pauses and commits one phrase at a time until you stop.

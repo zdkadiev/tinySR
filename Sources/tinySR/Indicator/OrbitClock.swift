@@ -3,9 +3,14 @@ import QuartzCore
 
 /// A minute-long orbit starting at twelve o'clock. Each tick pauses for
 /// 360 ms, then eases clockwise for 640 ms without a main-thread timer.
+/// Earth waits out the first minute hidden, gathers from sun dust through
+/// the next two minutes and begins orbiting once it has fully formed.
 @MainActor
 final class OrbitClock {
     let planet = CALayer()
+    let dust = CALayer()
+    private let dustWarm = CAShapeLayer()
+    private let dustBright = CAShapeLayer()
     private let globe = CAGradientLayer()
     private let land = CAShapeLayer()
     private let clouds = CAShapeLayer()
@@ -47,6 +52,21 @@ final class OrbitClock {
         clouds.fillColor = NSColor.white.withAlphaComponent(0.92).cgColor
         sunlight.contents = Earth.sunlight
 
+        dust.bounds = CGRect(x: 0, y: 0, width: 32, height: 32)
+        dust.opacity = 0
+        for layer in [dustWarm, dustBright] {
+            layer.frame = dust.bounds
+            layer.shadowColor = NSColor.black.cgColor
+            layer.shadowOpacity = 0.4
+            layer.shadowRadius = 0.6
+            layer.shadowOffset = CGSize(width: 0, height: -0.3)
+            dust.addSublayer(layer)
+        }
+        dustWarm.path = Self.dustPath(warm: true)
+        dustWarm.fillColor = OKLCH(0.86, 0.18, 78).color
+        dustBright.path = Self.dustPath(warm: false)
+        dustBright.fillColor = OKLCH(0.96, 0.07, 96).color
+
         var times = [NSNumber]()
         for second in 0..<60 {
             times += [NSNumber(value: Double(second) / 60), NSNumber(value: (Double(second) + 0.36) / 60)]
@@ -77,8 +97,26 @@ final class OrbitClock {
         return positions
     }
 
+    /// Warm motes and brighter sparks scattered around the spot where Earth
+    /// condenses. They stay inside the top edge of the panel at every seed.
+    private static func dustPath(warm: Bool) -> CGPath {
+        let path = CGMutablePath()
+        let count = warm ? 26 : 16
+        let center = CGPoint(x: 16, y: 16)
+        for index in 0..<count {
+            let i = Double(index) + (warm ? 0 : 7)
+            let angle = i * 2.3999632297 + 0.3 * sin(i * 1.7)
+            let radius = 3.2 + (warm ? 7.3 : 6.6) * (0.5 + 0.5 * sin(i * 2.31 + 0.7))
+            let size = (warm ? 0.42 : 0.28) + (warm ? 0.55 : 0.4) * (0.5 + 0.5 * cos(i * 1.57 + 0.3))
+            let x = center.x + radius * cos(angle)
+            let y = center.y + radius * sin(angle)
+            path.addEllipse(in: CGRect(x: x - size / 2, y: y - size / 2, width: size, height: size))
+        }
+        return path
+    }
+
     func setScale(_ scale: CGFloat) {
-        for layer in [globe, land, clouds, ice] { layer.contentsScale = scale }
+        for layer in [globe, land, clouds, ice, dustWarm, dustBright] { layer.contentsScale = scale }
     }
 
     func start(in environment: DropletEnvironment, seed: Double = 0) {
@@ -87,16 +125,24 @@ final class OrbitClock {
         track.values = positions
         planet.position = positions[0].pointValue
         planet.opacity = 1
+        planet.transform = CATransform3DIdentity
+        dust.position = positions[0].pointValue
+        dust.opacity = 0
         refresh(environment)
     }
 
     func refresh(_ environment: DropletEnvironment) {
         planet.removeAnimation(forKey: "position")
+        planet.removeAnimation(forKey: "formation.opacity")
+        planet.removeAnimation(forKey: "formation.scale")
+        dust.removeAllAnimations()
         sunlight.removeAnimation(forKey: "transform.rotation.z")
         land.removeAnimation(forKey: "path")
         clouds.removeAnimation(forKey: "path")
+        scheduleFormation(environment)
         guard !environment.reduceMotion else { return }
-        track.beginTime = epoch
+        let origin = epoch + RecordingTimeline.orbitStart
+        track.beginTime = origin
         track.preferredFrameRateRange = environment.frameRate(adaptive: false)
         planet.add(track, forKey: "position")
         spin(land, through: Earth.continents, duration: 12)
@@ -110,16 +156,80 @@ final class OrbitClock {
         light.timingFunctions = track.timingFunctions
         light.duration = track.duration
         light.repeatCount = .infinity
-        light.beginTime = epoch
+        light.beginTime = origin
         light.preferredFrameRateRange = track.preferredFrameRateRange
         sunlight.add(light, forKey: "transform.rotation.z")
+    }
+
+    /// Earth stays invisible through the first minute, then condenses from
+    /// the dust through the second and third. Reduce Motion keeps the same
+    /// opacity timeline without the swirl, contraction or growth.
+    private func scheduleFormation(_ environment: DropletEnvironment) {
+        let rate = environment.frameRate(adaptive: false)
+        let begin = epoch + RecordingTimeline.formationStart
+        let duration = RecordingTimeline.formationEnd - RecordingTimeline.formationStart
+        let ease = CAMediaTimingFunction(name: .easeInEaseOut)
+
+        planet.opacity = 1
+        let appear = CAKeyframeAnimation(keyPath: "opacity")
+        appear.values = [0.0, 0.0, 1.0, 1.0]
+        appear.keyTimes = [0, 0.42, 0.9, 1]
+        appear.timingFunctions = [ease, ease, ease]
+        appear.duration = duration
+        appear.beginTime = begin
+        appear.fillMode = .backwards
+        appear.preferredFrameRateRange = rate
+        planet.add(appear, forKey: "formation.opacity")
+
+        dust.opacity = 0
+        guard !environment.reduceMotion else {
+            planet.transform = CATransform3DIdentity
+            return
+        }
+        let grow = CAKeyframeAnimation(keyPath: "transform.scale")
+        grow.values = [0.42, 0.42, 1.0, 1.0]
+        grow.keyTimes = [0, 0.42, 0.92, 1]
+        grow.timingFunctions = [ease, ease, ease]
+        grow.duration = duration
+        grow.beginTime = begin
+        grow.fillMode = .backwards
+        grow.preferredFrameRateRange = rate
+        planet.add(grow, forKey: "formation.scale")
+
+        let veil = CAKeyframeAnimation(keyPath: "opacity")
+        veil.values = [0.0, 1.0, 0.92, 0.5, 0.0]
+        veil.keyTimes = [0, 0.08, 0.52, 0.8, 1]
+        veil.timingFunctions = Array(repeating: ease, count: 4)
+        veil.duration = duration
+        veil.beginTime = begin
+        veil.fillMode = .backwards
+        veil.preferredFrameRateRange = rate
+        dust.add(veil, forKey: "formation.opacity")
+
+        let swirl = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+        swirl.values = [0.0, 2.7]
+        swirl.duration = duration
+        swirl.beginTime = begin
+        swirl.fillMode = .backwards
+        swirl.preferredFrameRateRange = rate
+        dust.add(swirl, forKey: "formation.rotation")
+
+        let gather = CAKeyframeAnimation(keyPath: "transform.scale")
+        gather.values = [1.12, 1.02, 0.74, 0.24]
+        gather.keyTimes = [0, 0.18, 0.7, 1]
+        gather.timingFunctions = [ease, ease, ease]
+        gather.duration = duration
+        gather.beginTime = begin
+        gather.fillMode = .backwards
+        gather.preferredFrameRateRange = rate
+        dust.add(gather, forKey: "formation.scale")
     }
 
     private func spin(_ layer: CAShapeLayer, through frames: [CGPath], duration: Double) {
         let turn = CAKeyframeAnimation(keyPath: "path")
         turn.values = frames
         turn.duration = duration
-        turn.beginTime = epoch
+        turn.beginTime = epoch + RecordingTimeline.orbitStart
         turn.repeatCount = .infinity
         turn.preferredFrameRateRange = track.preferredFrameRateRange
         layer.add(turn, forKey: "path")
@@ -127,9 +237,12 @@ final class OrbitClock {
 
     func stop() {
         planet.removeAllAnimations()
+        dust.removeAllAnimations()
         sunlight.removeAllAnimations()
         land.removeAllAnimations()
         clouds.removeAllAnimations()
         planet.opacity = 0
+        planet.transform = CATransform3DIdentity
+        dust.opacity = 0
     }
 }

@@ -550,6 +550,64 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
     droplet.stop()
 }
 
+@MainActor @Test func recordingFollowsTheSunDustEarthAndRocketTimeline() throws {
+    #expect(RecordingTimeline.formationStart == 60)
+    #expect(RecordingTimeline.formationEnd == 160)
+    #expect(RecordingTimeline.orbitStart == 160)
+    #expect(RecordingTimeline.liftOff == 180)
+    #expect(RocketGeometry.launchDelay == RecordingTimeline.liftOff)
+
+    let clock = OrbitClock()
+    let before = CACurrentMediaTime()
+    clock.start(in: DropletEnvironment())
+    defer { clock.stop() }
+
+    // Earth waits out the first minute behind a backwards-filled fade.
+    let appear = try #require(clock.planet.animation(forKey: "formation.opacity") as? CAKeyframeAnimation)
+    #expect(appear.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
+    #expect(abs(appear.beginTime - before - RecordingTimeline.formationStart) < 0.2)
+    #expect(abs(appear.duration - (RecordingTimeline.formationEnd - RecordingTimeline.formationStart)) < 0.001)
+    let opacity = try #require(appear.values as? [Double])
+    #expect(opacity.first == 0 && opacity.last == 1)
+    let grow = try #require(clock.planet.animation(forKey: "formation.scale") as? CAKeyframeAnimation)
+    #expect(grow.beginTime == appear.beginTime)
+    #expect(grow.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
+
+    // Dust gathers around Earth's birth spot, swirls and contracts before vanishing.
+    #expect(clock.dust.opacity == 0)
+    let veil = try #require(clock.dust.animation(forKey: "formation.opacity") as? CAKeyframeAnimation)
+    #expect(veil.beginTime == appear.beginTime)
+    #expect(veil.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
+    let dustOpacity = try #require(veil.values as? [Double])
+    #expect(dustOpacity.first == 0 && dustOpacity.last == 0 && (dustOpacity.max() ?? 0) > 0.8)
+    let swirl = try #require(clock.dust.animation(forKey: "formation.rotation") as? CAKeyframeAnimation)
+    #expect(swirl.beginTime == appear.beginTime)
+    let gather = try #require(clock.dust.animation(forKey: "formation.scale") as? CAKeyframeAnimation)
+    let gathering = try #require(gather.values as? [Double])
+    #expect(try #require(gathering.first) > (try #require(gathering.last)))
+
+    // The orbit and its turns begin only once Earth has formed.
+    let track = try #require(clock.planet.animation(forKey: "position") as? CAKeyframeAnimation)
+    #expect(abs(track.beginTime - before - RecordingTimeline.orbitStart) < 0.2)
+    let turns = animations(clock.planet).compactMap { $0 as? CAKeyframeAnimation }
+        .filter { $0.keyPath == "path" }
+    #expect(!turns.isEmpty && turns.allSatisfy { $0.beginTime == track.beginTime })
+}
+
+@MainActor @Test func reducedMotionEarthWaitsThenFadesWithoutDustOrGrowth() throws {
+    let clock = OrbitClock()
+    let before = CACurrentMediaTime()
+    clock.start(in: DropletEnvironment(reduceMotion: true))
+    defer { clock.stop() }
+    let appear = try #require(clock.planet.animation(forKey: "formation.opacity") as? CAKeyframeAnimation)
+    #expect(appear.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
+    #expect(abs(appear.beginTime - before - RecordingTimeline.formationStart) < 0.2)
+    #expect(clock.planet.animation(forKey: "formation.scale") == nil)
+    #expect(clock.planet.animation(forKey: "position") == nil)
+    #expect(animations(clock.dust).isEmpty)
+    #expect(clock.dust.opacity == 0)
+}
+
 @MainActor @Test func eachEarthTickAcceleratesAndDeceleratesAtRest() throws {
     let clock = OrbitClock()
     clock.start(in: DropletEnvironment())

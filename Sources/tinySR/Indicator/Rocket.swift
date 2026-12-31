@@ -6,7 +6,7 @@ import QuartzCore
 /// planet centre, in the planet's own coordinate space.
 @MainActor enum RocketGeometry {
     static let center = CGPoint(x: 8, y: 8)
-    static let launchDelay = 60.0
+    static let launchDelay = RecordingTimeline.liftOff
     static let launchDuration = 1.5
     static let orbitDuration = 5.0
     static let semiMajor = 13.2
