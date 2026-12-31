@@ -411,13 +411,19 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
     rocket.start(in: DropletEnvironment(), at: origin)
     defer { rocket.stop() }
 
+    let appear = try #require(rocket.layer.animation(forKey: "appear") as? CAKeyframeAnimation)
     let ascent = try #require(rocket.layer.animation(forKey: "ascent") as? CAKeyframeAnimation)
     let orbit = try #require(rocket.layer.animation(forKey: "orbit") as? CAKeyframeAnimation)
     let pitch = try #require(rocket.ship.animation(forKey: "pitch") as? CAKeyframeAnimation)
     let spin = try #require(rocket.ship.animation(forKey: "spin") as? CAKeyframeAnimation)
 
     #expect(ascent.keyPath == "position" && orbit.keyPath == "position")
+    #expect(appear.keyPath == "opacity")
     #expect(pitch.keyPath == "transform.rotation.z" && spin.keyPath == "transform.rotation.z")
+    #expect(appear.beginTime == origin + RocketGeometry.launchDelay)
+    #expect(appear.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
+    #expect(appear.values as? [Double] == [0, 1])
+    #expect(rocket.layer.opacity == 1)
     #expect(ascent.beginTime == origin + RocketGeometry.launchDelay)
     #expect(pitch.beginTime == ascent.beginTime)
     #expect(ascent.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
@@ -480,7 +486,9 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
 @MainActor @Test func rocketHonoursMotionPreferencesAndStopsCleanly() {
     let rocket = Rocket()
     rocket.start(in: DropletEnvironment(reduceMotion: true))
-    #expect(animations(rocket.layer).isEmpty)
+    #expect(animations(rocket.layer).compactMap { $0 as? CAPropertyAnimation }
+        .allSatisfy { $0.keyPath == "opacity" })
+    #expect(rocket.layer.animation(forKey: "appear") != nil)
     #expect(!rocket.layer.isHidden)
     #expect(rocket.layer.position != RocketGeometry.center)
     #expect(rocket.ship.transform.m12 != 0)
@@ -499,7 +507,8 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
     #expect(refreshed?.preferredFrameRateRange.preferred == 60)
 
     rocket.refresh(DropletEnvironment(reduceMotion: true))
-    #expect(animations(rocket.layer).isEmpty)
+    #expect(animations(rocket.layer).compactMap { $0 as? CAPropertyAnimation }
+        .allSatisfy { $0.keyPath == "opacity" })
     #expect(rocket.ship.transform.m12 != 0)
 
     rocket.stop()

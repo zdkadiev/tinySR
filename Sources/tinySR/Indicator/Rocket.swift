@@ -264,6 +264,9 @@ final class Rocket {
 
     private func apply() {
         clearAnimations()
+        let rate = environment.frameRate(adaptive: false)
+        let liftOff = epoch + RocketGeometry.launchDelay
+        layer.opacity = 1
         guard !environment.reduceMotion else {
             let point = RocketGeometry.orbitPoint(RocketGeometry.stationaryParameter)
             layer.position = CGPoint(x: RocketGeometry.center.x + point.x,
@@ -271,17 +274,17 @@ final class Rocket {
             ship.setAffineTransform(CGAffineTransform(rotationAngle: RocketGeometry.orbitTangentAngle(
                 RocketGeometry.stationaryParameter)))
             flame.opacity = 0
+            appear(at: liftOff, rate: rate)
             return
         }
         ship.transform = CATransform3DIdentity
         let center = RocketGeometry.center
-        let rate = environment.frameRate(adaptive: false)
         let launch = RocketGeometry.launchKeyframes
         let orbit = RocketGeometry.orbitKeyframes
 
         layer.position = CGPoint(x: center.x + RocketGeometry.insertionPoint.x,
                                  y: center.y + RocketGeometry.insertionPoint.y)
-        let liftOff = epoch + RocketGeometry.launchDelay
+        appear(at: liftOff, rate: rate)
 
         // The backwards fill keeps the ship waiting on the Earth's surface
         // at its launch pose until the first minute has passed.
@@ -339,6 +342,18 @@ final class Rocket {
         burn.beginTime = liftOff
         burn.preferredFrameRateRange = rate
         flame.add(burn, forKey: "burn")
+    }
+
+    /// The rocket stays hidden for the first minute, then fades in as it
+    /// lifts off.
+    private func appear(at liftOff: CFTimeInterval, rate: CAFrameRateRange) {
+        let appear = CAKeyframeAnimation(keyPath: "opacity")
+        appear.values = [0.0, 1.0]
+        appear.duration = 0.12
+        appear.beginTime = liftOff
+        appear.fillMode = .backwards
+        appear.preferredFrameRateRange = rate
+        layer.add(appear, forKey: "appear")
     }
 
     private func clearAnimations() {
