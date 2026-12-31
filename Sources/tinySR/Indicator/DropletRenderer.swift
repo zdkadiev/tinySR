@@ -41,7 +41,14 @@ final class DropletRenderer {
             layers.heart.opacity = 0
             layers.apply(environment)
             layers.surface.animate(from: start - seed, in: environment)
-            if preparing { layers.clock.stop() } else { layers.clock.start(in: environment, seed: seed) }
+            if preparing {
+                layers.clock.stop()
+                layers.rocket.stop()
+            } else {
+                let now = CACurrentMediaTime()
+                layers.clock.start(in: environment, seed: seed)
+                layers.rocket.start(in: environment, at: now)
+            }
             scheduleColors(blend: restarting)
             scheduleMotion()
             animate(root, "opacity", to: preparing ? 0.58 : 1.0, duration: 0.15, fromPresentation: restarting)
@@ -63,7 +70,9 @@ final class DropletRenderer {
             } else {
                 animate(layers.body, "transform", to: NSValue(caTransform3D: CATransform3DIdentity), spring: true)
             }
+            let now = CACurrentMediaTime()
             layers.clock.start(in: environment, seed: seed)
+            layers.rocket.start(in: environment, at: now)
         }
     }
 
@@ -83,7 +92,10 @@ final class DropletRenderer {
                 layers.surface.animate(from: start - seed, in: next)
                 scheduleMotion()
             }
-            if phase.recording && loopsChanged { layers.clock.refresh(next) }
+            if phase.recording && loopsChanged {
+                layers.clock.refresh(next)
+                layers.rocket.refresh(next)
+            }
             if motionChanged && phase != .starting { respond() }
         }
     }
@@ -110,6 +122,7 @@ final class DropletRenderer {
             phase = .processing
             processingStart = CACurrentMediaTime()
             layers.clock.stop()
+            layers.rocket.stop()
             reaction = SpeechReaction(.silence)
             scheduleMotion()
             respond()
@@ -123,6 +136,7 @@ final class DropletRenderer {
         transaction {
             phase = success ? .success : .cancelled
             layers.clock.stop()
+            layers.rocket.stop()
             if success {
                 let glow = layers.heart.presentation()?.opacity ?? layers.heart.opacity
                 let stage = root.presentation() ?? root
@@ -149,6 +163,7 @@ final class DropletRenderer {
             phase = .hidden
             root.isHidden = true
             layers.removeAnimations()
+            layers.rocket.stop()
         }
     }
 

@@ -405,6 +405,144 @@ private let speaking = SpeechLevels(rms: 0.15, low: 0.05, mid: 0.08, high: 0.04)
     droplet.stop()
 }
 
+@MainActor @Test func rocketLaunchesFromTheSurfaceAndSettlesIntoATiltedOrbit() throws {
+    let rocket = Rocket()
+    let origin = CACurrentMediaTime()
+    rocket.start(in: DropletEnvironment(), at: origin)
+    defer { rocket.stop() }
+
+    let ascent = try #require(rocket.layer.animation(forKey: "ascent") as? CAKeyframeAnimation)
+    let orbit = try #require(rocket.layer.animation(forKey: "orbit") as? CAKeyframeAnimation)
+    let pitch = try #require(rocket.ship.animation(forKey: "pitch") as? CAKeyframeAnimation)
+    let spin = try #require(rocket.ship.animation(forKey: "spin") as? CAKeyframeAnimation)
+
+    #expect(ascent.keyPath == "position" && orbit.keyPath == "position")
+    #expect(pitch.keyPath == "transform.rotation.z" && spin.keyPath == "transform.rotation.z")
+    #expect(ascent.beginTime == origin && pitch.beginTime == origin)
+    #expect(abs(orbit.beginTime - origin - RocketGeometry.launchDuration) < 0.0001)
+    #expect(spin.beginTime == orbit.beginTime)
+    #expect(ascent.duration == RocketGeometry.launchDuration)
+    #expect(orbit.duration == RocketGeometry.orbitDuration)
+    #expect(orbit.repeatCount == .infinity && spin.repeatCount == .infinity)
+    #expect(orbit.preferredFrameRateRange.preferred == 60)
+
+    let center = RocketGeometry.center
+    let launch = try #require(ascent.values as? [NSValue]).map(\.pointValue)
+    let track = try #require(orbit.values as? [NSValue]).map(\.pointValue)
+    let start = launch[0], entry = try #require(launch.last)
+    let startDistance = hypot(start.x - center.x, start.y - center.y)
+    #expect(abs(startDistance - RocketGeometry.launchRadius) < 0.001)
+    #expect(startDistance > Earth.radius && startDistance < Earth.radius + 3)
+    #expect(hypot(entry.x - center.x, entry.y - center.y) > startDistance + 2)
+    #expect(hypot(entry.x - track[0].x, entry.y - track[0].y) < 0.001)
+    #expect(track.first == track.last)
+    try #require(track.count == RocketGeometry.orbitSamples + 1)
+
+    let tilt = RocketGeometry.tilt
+    let a = RocketGeometry.semiMajor, b = RocketGeometry.semiMinor
+    for point in track {
+        let x = point.x - center.x, y = point.y - center.y
+        let u = x * cos(tilt) + y * sin(tilt)
+        let v = -x * sin(tilt) + y * cos(tilt)
+        #expect(abs(u * u / (a * a) + v * v / (b * b) - 1) < 0.0001)
+        #expect(hypot(x, y) > Earth.radius + 1.5)
+    }
+
+    let pitchAngles = try #require(pitch.values as? [Double])
+    let orbitAngles = try #require(spin.values as? [Double])
+    #expect(abs(pitchAngles[0] - RocketGeometry.launchAngle) < 0.001)
+    #expect(abs(try #require(pitchAngles.last) - orbitAngles[0]) < 0.001)
+    #expect(abs(try #require(orbitAngles.last) - (orbitAngles[0] - 2 * .pi)) < 0.001)
+
+    let fade = try #require(rocket.trail.animation(forKey: "fade") as? CAKeyframeAnimation)
+    #expect(fade.fillMode.rawValue == CAMediaTimingFillMode.backwards.rawValue)
+    #expect(fade.beginTime > origin && fade.beginTime < origin + RocketGeometry.launchDuration)
+    let burn = try #require(rocket.flame.animation(forKey: "burn") as? CAKeyframeAnimation)
+    #expect(burn.keyPath == "opacity" && burn.beginTime == origin)
+    #expect(burn.duration > RocketGeometry.launchDuration)
+    let glow = try #require(burn.values as? [Double])
+    #expect(try #require(glow.first) < 0.3)
+    #expect(try #require(glow.max()) <= 1 && (try #require(glow.max())) > 0.8)
+    #expect(try #require(glow.last).isZero)
+}
+
+@MainActor @Test func rocketOrbitFitsInsideTheRecordingPanel() throws {
+    // The Earth's orbit can carry its centre 43.81 points above the panel
+    // middle, leaving 13.19 points before the top edge. The rocket's whole
+    // orbit and the ship's widest footprint must stay inside that band.
+    let points = RocketGeometry.orbitFrames().positions
+    let extentY = try #require(points.map { abs($0.y) }.max()) + 1.6
+    let extentX = try #require(points.map { abs($0.x) }.max()) + 2.8
+    #expect(extentY < 12)
+    #expect(extentX < 16)
+}
+
+@MainActor @Test func rocketHonoursMotionPreferencesAndStopsCleanly() {
+    let rocket = Rocket()
+    rocket.start(in: DropletEnvironment(reduceMotion: true))
+    #expect(animations(rocket.layer).isEmpty)
+    #expect(!rocket.layer.isHidden)
+    #expect(rocket.layer.position != RocketGeometry.center)
+    #expect(rocket.ship.transform.m12 != 0)
+    #expect(rocket.trail.opacity == RocketGeometry.trailOpacity)
+
+    rocket.refresh(DropletEnvironment())
+    let orbit = rocket.layer.animation(forKey: "orbit") as? CAKeyframeAnimation
+    #expect(orbit != nil)
+    #expect(rocket.ship.animation(forKey: "spin") != nil)
+
+    let epoch = orbit?.beginTime
+    var lowPower = DropletEnvironment(lowPower: true)
+    lowPower.maximumFPS = 120
+    rocket.refresh(lowPower)
+    let refreshed = rocket.layer.animation(forKey: "orbit") as? CAKeyframeAnimation
+    #expect(refreshed?.beginTime == epoch)
+    #expect(refreshed?.preferredFrameRateRange.preferred == 60)
+
+    rocket.refresh(DropletEnvironment(reduceMotion: true))
+    #expect(animations(rocket.layer).isEmpty)
+    #expect(rocket.ship.transform.m12 != 0)
+
+    rocket.stop()
+    #expect(!rocket.active && rocket.layer.isHidden)
+    #expect(animations(rocket.layer).isEmpty)
+    #expect(rocket.trail.opacity == 0)
+}
+
+@MainActor @Test func recordingRocketLaunchesOnlyWhenEarthAppearsAndStopsWithIt() throws {
+    let droplet = DropletRenderer()
+    func rocketTracks() -> [CAKeyframeAnimation] {
+        animations(droplet.root).compactMap { $0 as? CAKeyframeAnimation }
+            .filter {
+                $0.keyPath == "position"
+                    && ($0.duration == RocketGeometry.launchDuration || $0.duration == RocketGeometry.orbitDuration)
+            }
+    }
+    var environment = DropletEnvironment(maximumFPS: 120)
+    droplet.activate(in: environment, preparing: true)
+    #expect(rocketTracks().isEmpty)
+    droplet.ready()
+    let launch = try #require(rocketTracks().first { $0.duration == RocketGeometry.launchDuration })
+    let orbit = try #require(rocketTracks().first { $0.duration == RocketGeometry.orbitDuration })
+    let epoch = launch.beginTime
+    #expect(abs(orbit.beginTime - epoch - RocketGeometry.launchDuration) < 0.0001)
+    #expect(orbit.repeatCount == .infinity)
+
+    environment.lowPower = true
+    droplet.refresh(environment)
+    #expect(rocketTracks().contains { $0.duration == RocketGeometry.orbitDuration && $0.beginTime == orbit.beginTime })
+    environment.reduceMotion = true
+    droplet.refresh(environment)
+    #expect(rocketTracks().isEmpty)
+    #expect(!animations(droplet.root).contains { $0.repeatCount > 100 })
+    environment.reduceMotion = false
+    droplet.refresh(environment)
+    #expect(rocketTracks().contains { $0.duration == RocketGeometry.orbitDuration && $0.beginTime == orbit.beginTime })
+    droplet.process()
+    #expect(rocketTracks().isEmpty)
+    droplet.stop()
+}
+
 @MainActor @Test func eachEarthTickAcceleratesAndDeceleratesAtRest() throws {
     let clock = OrbitClock()
     clock.start(in: DropletEnvironment())

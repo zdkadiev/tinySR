@@ -27,6 +27,7 @@ struct DropletLayers {
     let heart = CAGradientLayer()
     let rim = CAShapeLayer()
     let clock = OrbitClock()
+    let rocket = Rocket()
     let coolCurrent: [CGColor]
     let warmCurrent: [CGColor]
 
@@ -45,6 +46,7 @@ struct DropletLayers {
         root.addSublayer(body)
         // Keep the planet round and its clock independent of speech deformation.
         root.addSublayer(clock.planet)
+        clock.planet.addSublayer(rocket.layer)
         for layer in [halo, corona, liquid, rim, heart] {
             layer.frame = bounds
             body.addSublayer(layer)
@@ -139,6 +141,7 @@ struct DropletLayers {
 
     func setScale(_ scale: CGFloat) {
         clock.setScale(scale)
+        rocket.setScale(scale)
         for layer in [mask, wave, current, flames, arcs, sparks, rim, activeRegions] { layer.contentsScale = scale }
     }
 
